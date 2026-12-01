@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 5 of 6. OPA policies in Scalr: policy groups read from a GitLab repository, three enforcement levels, and Rego rules over the plan's resource_changes.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Policy checks stop a bad plan - learn gitlab scalr aws with phoebe">
+<meta property="og:description" content="Session 5 of 6. Which policy could stop it? Write three Rego rules over a Terraform plan and predict each run's verdict before the engine says.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/courses/05-policy-checks-stop-a-bad-plan.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Policy checks stop a bad plan - learn gitlab scalr aws with phoebe">
+<meta name="twitter:description" content="Session 5 of 6. Policy groups, enforcement levels and Rego over the plan.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 5 · Policy checks stop a bad plan - learn gitlab scalr aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-gitlab-scalr-aws-with-phoebe</a> / Session 5 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Platform as Code: GitLab, Scalr, AWS with Phoebe · Session 5 of 6</div>
+    <h1>Policy checks <span class="accent">stop a bad plan</span></h1>
+    <p class="sub">A reviewer reading a long plan at the end of the day will miss the one line that says delete, then create. A rule will not. Tonight we answer the third part of the question, which policy could stop it: where Scalr's policies live, how hard each one bites, and how a few lines of Rego read the plan's own list of changes and refuse the ones Ironbark never wants to reach AWS.</p>
+    <div class="chip-row">
+      <span class="chip level">🟠 Stretch</span>
+      <span class="chip audience">Platform and data engineers who read Terraform and .gitlab-ci.yml but have never used a remote-run platform</span>
+      <span class="chip audience">Browser only, no accounts needed</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Policy groups, levels, Rego over the plan</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: three rules, five verdicts</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">Session 4 pinned Ironbark's prod credentials to one workspace (Constructed Ironbark Freight example). The run in prod-lake can now reach AWS account 444455556666, and nothing else can. That makes the next question sharper: of all the plans prod-lake will produce, which ones should never be applied, and who or what says so before a person even looks? Tonight the answer is three rules in a GitLab project called ironbark/policies, linked to Ironbark's two environments with different strength in each. Reading plan symbols is taught in <a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/courses/05-read-a-plan-like-a-reviewer.html">Learn Terraform, session 5</a>; here we read the same plan as JSON, the way a policy does.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Three complete Rego rules (required tags, no public S3, no delete of a database), the two scalr-policy.hcl files that give them different enforcement levels in prod and dev, and a prediction for five real-shaped plans that you check against a computed engine. Session 6 runs the same three rules on its bench, so what you write tonight is what it tests.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers policy groups and where the rules live</span>
+      <h2>Policy groups: rules in a repository, linked to environments</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A Scalr policy is not a setting you click. It is a Rego file in a Git repository, and the unit Scalr works with is the policy group: a repository of rules plus one small file that says which rules run and how hard. The group is created once at the account, then linked to environments, and every workspace inside an environment gets it whether its owners like it or not.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 334" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Left, the GitLab project ironbark/policies holding required_tags.rego, no_public_s3.rego, no_prod_db_delete.rego and scalr-policy.hcl. Arrows to two policy groups created at account scope, prod-guardrails highlighted and dev-guardrails, each of which may pin a Git tag. Arrows to environment prod with prod-lake and prod-reporting, and environment dev with dev-lake. Linked by Enforce run policy group; every workspace inherits.">
+        <defs>
+          <filter id="s5aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="51" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s5aHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s5aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s5aH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s5aL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s5aS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s5aA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s5aN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s5aA" x="30" y="34">THE POLICY REPOSITORY</text>
+        <text class="s5aA" x="330" y="34">POLICY GROUPS</text>
+        <text class="s5aA" x="610" y="34">ENVIRONMENTS</text>
+
+        <g filter="url(#s5aSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="50" width="240" height="210" rx="12" transform="rotate(-0.4 150 155)" fill="url(#s5aHc)"/>
+          <rect x="330" y="56" width="210" height="86" rx="10" transform="rotate(0.8 435 99)" fill="#6CCFC4"/>
+          <rect x="330" y="168" width="210" height="86" rx="10" transform="rotate(-0.8 435 211)" fill="#FFF2EA"/>
+          <rect x="610" y="56" width="240" height="86" rx="10" transform="rotate(-0.5 730 99)" fill="#FFFFFF"/>
+          <rect x="610" y="168" width="240" height="86" rx="10" transform="rotate(0.5 730 211)" fill="#FFFFFF"/>
+          <path d="M276 112 L324 98" marker-end="url(#s5aAr)"/>
+          <path d="M276 196 L324 210" marker-end="url(#s5aAr)"/>
+          <path d="M546 99 L604 99" marker-end="url(#s5aAr)"/>
+          <path d="M546 211 L604 211" marker-end="url(#s5aAr)"/>
+        </g>
+
+        <rect x="44" y="64" width="212" height="182" rx="8" fill="#FFFFFF"/>
+        <text class="s5aH" x="56" y="86">ironbark/policies</text>
+        <text class="s5aL" x="56" y="112">required_tags.rego</text>
+        <text class="s5aL" x="56" y="134">no_public_s3.rego</text>
+        <text class="s5aL" x="56" y="156">no_prod_db_delete.rego</text>
+        <text class="s5aL" x="56" y="178">scalr-policy.hcl</text>
+        <text class="s5aS" x="56" y="198">names rules and their levels</text>
+        <text class="s5aS" x="56" y="226">GitLab project (constructed)</text>
+
+        <text class="s5aH" x="346" y="82">prod-guardrails</text>
+        <text class="s5aS" x="346" y="104" style="fill:#2B1710">created at account scope</text>
+        <text class="s5aS" x="346" y="122" style="fill:#2B1710">may pin a Git tag</text>
+        <text class="s5aH" x="346" y="194">dev-guardrails</text>
+        <text class="s5aS" x="346" y="216">created at account scope</text>
+        <text class="s5aS" x="346" y="234">may pin a Git tag</text>
+
+        <text class="s5aH" x="626" y="82">Environment prod</text>
+        <text class="s5aS" x="626" y="104">prod-lake, prod-reporting</text>
+        <text class="s5aS" x="626" y="122">AWS 444455556666</text>
+        <text class="s5aH" x="626" y="194">Environment dev</text>
+        <text class="s5aS" x="626" y="216">dev-lake</text>
+        <text class="s5aS" x="626" y="234">AWS 111122223333</text>
+
+        <text class="s5aA" x="30" y="284">A MERGE HERE CHANGES THE RULES</text>
+        <text class="s5aA" x="610" y="284">LINKED BY ENFORCE RUN POLICY GROUP</text>
+        <text class="s5aS" x="610" y="302">every workspace inside inherits it</text>
+
+        <text class="s5aN" x="30" y="326">Project, group and workspace names are the Constructed Ironbark Freight example; the objects are Scalr's.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - rules live in Git, groups live at the account, and the environment decides which group its workspaces must pass</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>The GitOps model and policy groups<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's OPA page says a policy "is stored in a VCS provider and managed through a GitOps model." For Ironbark that means a change to a rule is a merge request in ironbark/policies, reviewed like any other code, with a history of who loosened what and when.</p>
+        <p>Scalr's structuring guide is equally plain about where the group sits: "OPA policy groups must be created at the admin scope. The policy group is then assigned to an environment." In the account's OPA integration settings, the platform team creates prod-guardrails and dev-guardrails, then links each to its environment with "Enforce run policy group". Objects assigned to an environment are inherited by its workspaces (session 2), so the owner of prod-reporting cannot opt out of prod-guardrails. A group can also be pinned to a Git tag, so a merge to the policy repository does not change prod's rules until someone moves the tag.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>scalr-policy.hcl: which rules run, and how hard<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Each group reads a file called scalr-policy.hcl. It needs <code>version = "v1"</code> and one <code>policy</code> block per rule, each with <code>enabled</code> and <code>enforcement_level</code>. A rego file that is not named in it does nothing: in Scalr's words, "If a the name of the rego file is not included in the <code>scalr-policy.hcl</code>, then it will be ignored." (The doubled article is theirs.)</p>
+        <div class="prompt-box good"><span class="label">★ prod-guardrails: scalr-policy.hcl (constructed)</span>version = "v1"
+
+policy "required_tags" {
+  enabled           = true
+  enforcement_level = "soft-mandatory"
+}
+
+policy "no_public_s3" {
+  enabled           = true
+  enforcement_level = "hard-mandatory"
+}
+
+policy "no_prod_db_delete" {
+  enabled           = true
+  enforcement_level = "hard-mandatory"
+}</div>
+        <div class="prompt-box good"><span class="label">★ dev-guardrails: scalr-policy.hcl (constructed)</span>version = "v1"
+
+policy "required_tags" {
+  enabled           = true
+  enforcement_level = "advisory"
+}
+
+policy "no_public_s3" {
+  enabled           = true
+  enforcement_level = "hard-mandatory"
+}
+
+# no_prod_db_delete is not listed, so dev ignores it</div>
+        <p>Same rules, different strength. Missing tags in dev print a warning; in prod they stop the run until someone decides. A public bucket is refused everywhere. A database replace is refused only in prod. How Ironbark keeps two scalr-policy.hcl files apart in one project (a folder or a branch per group) is our constructed layout; the Scalr pages read for this session do not name the exact policy group field for it, so check your own policy group settings.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Policy impact analysis and policy mocks<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Changing a rule changes the verdict on every workspace the group touches. Scalr documents two aids for that moment. <strong>Policy impact analysis</strong> previews a pull request on the policy repository against the workspaces it would affect, which Scalr describes as "Similar to a Terraform dry run, but for OPA!" <strong>Policy mocks</strong> can be downloaded per run, giving you the real input a policy saw, so you can test a new rule against it before merging.</p>
+        <p>For Ironbark the habit is simple: no merge to ironbark/policies without reading which prod workspaces the change would flip from pass to fail.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>A rule is code, so it gets a merge request.</strong> Scalr's OPA documentation says a policy "is stored in a VCS provider and managed through a GitOps model." The consequence is easy to miss: the people who can weaken a guardrail are the people who can merge to the policy repository. Protect that project as carefully as the infrastructure repository it guards.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers enforcement levels and check points</span>
+      <h2>Three enforcement levels, and where they bite</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A failing rule does not have one meaning. What happens depends on two things the rule itself does not know: the enforcement level the group gives it, and whether the group checks before the plan or after it. The same rule can error a run in prod and print a polite warning in dev.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 418" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A run in stage order: Init, pre-plan policy which sees tfrun only, Plan, post-plan policy which sees tfrun and tfplan, Apply approval, Apply. The two policy points are highlighted. Below, a grid of outcomes. Hard-mandatory: run errored at either point. Soft-mandatory: at pre-plan waits in Awaiting policy override; at post-plan status policy_override until a holder of policy-checks:override decides. Advisory: warning, run continues. On a plan-only run for a merge request, soft-mandatory behaves like hard-mandatory and fails the merge request.">
+        <defs>
+          <filter id="s5bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="53" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s5bHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s5bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s5bC { font: 600 12px Inter, sans-serif; fill: #2B1710; text-anchor: middle; }
+          .s5bL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s5bS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s5bM { font: 400 11px Inter, sans-serif; fill: #6B4A3D; text-anchor: middle; }
+          .s5bA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s5bN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s5bA" x="30" y="34">ONE RUN, WHERE A POLICY GROUP CAN CHECK (hooks omitted)</text>
+
+        <g filter="url(#s5bSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="48" width="100" height="44" rx="9" transform="rotate(-0.6 80 70)" fill="#FFFFFF"/>
+          <rect x="156" y="48" width="140" height="44" rx="9" transform="rotate(0.5 226 70)" fill="#6CCFC4"/>
+          <rect x="322" y="48" width="100" height="44" rx="9" transform="rotate(-0.5 372 70)" fill="#FFF2EA"/>
+          <rect x="448" y="48" width="140" height="44" rx="9" transform="rotate(0.5 518 70)" fill="#6CCFC4"/>
+          <rect x="614" y="48" width="120" height="44" rx="9" transform="rotate(-0.4 674 70)" fill="#FFFFFF"/>
+          <rect x="760" y="48" width="90" height="44" rx="9" transform="rotate(0.4 805 70)" fill="#FFFFFF"/>
+          <path d="M134 70 L152 70" marker-end="url(#s5bAr)"/>
+          <path d="M300 70 L318 70" marker-end="url(#s5bAr)"/>
+          <path d="M426 70 L444 70" marker-end="url(#s5bAr)"/>
+          <path d="M592 70 L610 70" marker-end="url(#s5bAr)"/>
+          <path d="M738 70 L756 70" marker-end="url(#s5bAr)"/>
+
+          <rect x="30" y="166" width="160" height="44" rx="8" transform="rotate(-0.3 110 188)" fill="#FFF2EA"/>
+          <rect x="206" y="166" width="300" height="44" rx="8" transform="rotate(0.2 356 188)" fill="#FFFFFF"/>
+          <rect x="522" y="166" width="328" height="44" rx="8" transform="rotate(-0.2 686 188)" fill="#FFFFFF"/>
+          <rect x="30" y="220" width="160" height="54" rx="8" transform="rotate(0.3 110 247)" fill="#FFF2EA"/>
+          <rect x="206" y="220" width="300" height="54" rx="8" transform="rotate(-0.2 356 247)" fill="#FFFFFF"/>
+          <rect x="522" y="220" width="328" height="54" rx="8" transform="rotate(0.2 686 247)" fill="#FFFFFF"/>
+          <rect x="30" y="284" width="160" height="44" rx="8" transform="rotate(-0.3 110 306)" fill="#FFF2EA"/>
+          <rect x="206" y="284" width="300" height="44" rx="8" transform="rotate(0.2 356 306)" fill="#FFFFFF"/>
+          <rect x="522" y="284" width="328" height="44" rx="8" transform="rotate(-0.2 686 306)" fill="#FFFFFF"/>
+          <rect x="30" y="338" width="160" height="44" rx="8" transform="rotate(0.3 110 360)" fill="url(#s5bHc)"/>
+          <rect x="206" y="338" width="644" height="44" rx="8" transform="rotate(-0.1 528 360)" fill="#FFF2EA"/>
+        </g>
+
+        <text class="s5bC" x="80" y="75">Init</text>
+        <text class="s5bC" x="226" y="75">Pre-plan policy</text>
+        <text class="s5bC" x="372" y="75">Plan</text>
+        <text class="s5bC" x="518" y="75">Post-plan policy</text>
+        <text class="s5bC" x="674" y="75">Apply approval</text>
+        <text class="s5bC" x="805" y="75">Apply</text>
+        <text class="s5bM" x="226" y="114">sees tfrun only</text>
+        <text class="s5bM" x="518" y="114">sees tfrun + tfplan</text>
+
+        <text class="s5bA" x="30" y="154">LEVEL</text>
+        <text class="s5bA" x="206" y="154">IF IT FAILS AT PRE-PLAN</text>
+        <text class="s5bA" x="522" y="154">IF IT FAILS AT POST-PLAN</text>
+
+        <text class="s5bL" x="44" y="193">hard-mandatory</text>
+        <text class="s5bS" x="220" y="193">run errored, with an error message</text>
+        <text class="s5bS" x="536" y="193">run errored; nobody can override it</text>
+
+        <text class="s5bL" x="44" y="252">soft-mandatory</text>
+        <text class="s5bS" x="220" y="242">waits in Awaiting policy override</text>
+        <text class="s5bS" x="220" y="260">before the plan starts</text>
+        <text class="s5bS" x="536" y="242">status policy_override; a holder of</text>
+        <text class="s5bS" x="536" y="260">policy-checks:override approves or denies</text>
+
+        <text class="s5bL" x="44" y="311">advisory</text>
+        <text class="s5bS" x="220" y="311">warning only; the run continues</text>
+        <text class="s5bS" x="536" y="311">warning only; the run continues</text>
+
+        <rect x="38" y="347" width="144" height="26" rx="5" fill="#FFFFFF"/>
+        <text class="s5bL" x="44" y="365">plan-only run (MR)</text>
+        <text class="s5bS" x="220" y="365">soft-mandatory behaves like hard-mandatory and fails the merge request</text>
+
+        <text class="s5bN" x="30" y="406">Pre-plan or post-plan is chosen per policy group. Meanings from Scalr's OPA page, read 2026-12-01.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the level decides who must act; the check point decides what the rule can see</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The three levels, in Scalr's words<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The three strings in scalr-policy.hcl are exact: <code>hard-mandatory</code>, <code>soft-mandatory</code>, <code>advisory</code>. Scalr's OPA page defines each:</p>
+        <table class="clean">
+          <tr><th>Level</th><th>Scalr's documentation</th><th>Who must act</th></tr>
+          <tr><td>hard-mandatory</td><td>"Causes the run to go into an errored state with an error message."</td><td>Nobody can; fix the code and push again</td></tr>
+          <tr><td>soft-mandatory</td><td>(post-plan) "users with the permission <code>policy-checks:override</code> can approve or deny the run."</td><td>A holder of policy-checks:override</td></tr>
+          <tr><td>advisory</td><td>"Provides a warning only; the run will continue."</td><td>Nobody; the warning is on the run</td></tr>
+        </table>
+        <p>And one exception that matters on every merge request: on plan-only runs, "soft-mandatory policies behave like hard mandatory and will fail the PR." A dry run has no apply to override, so the soft rule fails the merge request outright, and the override question comes back on the apply run after the merge.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Pre-plan or post-plan: what each one can see<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's policies read two inputs: "There are two main sections that the policies can evaluate, the <code>tfplan</code> and <code>tfrun</code>." <code>tfrun</code> is the run's context (its workspace, its settings, who started it); <code>tfplan</code> is the plan as JSON. And "Scalr implements OPA checks in two different stages: pre-plan and/or post-plan", chosen per policy group.</p>
+        <ul>
+          <li><strong>Pre-plan</strong> sees <code>tfrun</code> only. There is no plan yet, so a pre-plan rule can ask "is auto-apply on for this workspace?" but never "does this plan delete a database?". A soft-mandatory failure here waits in "Awaiting policy override" before the plan starts.</li>
+          <li><strong>Post-plan</strong> sees <code>tfrun</code> and <code>tfplan</code>. Every rule in tonight's build-along reads the plan, so prod-guardrails and dev-guardrails both check post-plan.</li>
+        </ul>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Hard gates or advisory first? A contested question<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Teams that adopt policy as code disagree about how to switch it on, and both positions are held by people who have run it in production.</p>
+        <ul>
+          <li><strong>Advisory first.</strong> A new rule is a guess about what bad looks like. Run it as advisory for a few weeks, count how often it fires on plans that were actually fine, fix the rule, then raise the level. A hard gate with a high false-positive rate teaches a fast-moving team to route around the gate, and that habit outlives the rule.</li>
+          <li><strong>Hard from day one, for the irreversible.</strong> Some changes cannot be undone: a deleted database, a bucket that was public for an afternoon. A warning that a busy reviewer scrolls past protects nothing, and the cost of a false positive (one blocked run, one fix) is small next to the cost of a missed true one.</li>
+        </ul>
+        <p>Ironbark's constructed groups mix the two (soft for tags in prod, advisory in dev, hard for public buckets and prod database deletes), but no study read for this session settles which start is better, and session 6's bench shows the cost of an all-advisory gate without deciding the argument.</p>
+        <p>One line of contrast: HCP Terraform names its Sentinel levels Advisory, Soft mandatory and Hard mandatory, and its OPA levels advisory and mandatory. Same idea, different names; check which product's words you are reading.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>Soft-mandatory has its own run status.</strong> Scalr's run API lists <code>policy_override</code> among the run statuses and explains it: "at least one <code>soft-mandatory</code> policy failed, so an apply cannot proceed without approval". Choosing soft-mandatory is therefore choosing a queue: runs will sit in that status until a person with <code>policy-checks:override</code> looks. Decide who that person is before you set the level, not after the first run stalls.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers Rego over the plan's resource_changes</span>
+      <h2>Rego over the plan's resource_changes</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A post-plan rule never sees the plan you read in a terminal. It sees the plan as JSON: a list called <code>resource_changes</code>, one entry per resource, each saying what kind of resource it is and which actions Terraform will take. A rule is a short search over that list that adds a message to a set called <code>deny</code> whenever it finds something it does not like.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 334" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Data path. terraform plan produces Plan JSON with resource_changes entries, each with address, type, change.actions, change.before and change.after. Scalr passes it to the policy as input.tfplan, post-plan only. The rule body, highlighted, reads type, actions and after.tags and adds strings to deny. An empty deny set means the rule passes; any string means it fails. Below, the values change.actions can take.">
+        <defs>
+          <filter id="s5cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="57" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s5cHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s5cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s5cH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s5cL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s5cS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s5cA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s5cN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s5cA" x="30" y="34">TERRAFORM</text>
+        <text class="s5cA" x="180" y="34">THE PLAN AS JSON</text>
+        <text class="s5cA" x="460" y="34">SCALR'S INPUT</text>
+        <text class="s5cA" x="600" y="34">YOUR REGO</text>
+        <text class="s5cA" x="750" y="34">RESULT</text>
+
+        <g filter="url(#s5cSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="90" width="120" height="60" rx="9" transform="rotate(-1 90 120)" fill="#FFFFFF"/>
+          <rect x="180" y="56" width="250" height="170" rx="10" transform="rotate(0.4 305 141)" fill="url(#s5cHc)"/>
+          <rect x="460" y="90" width="110" height="60" rx="9" transform="rotate(0.8 515 120)" fill="#FFF2EA"/>
+          <rect x="600" y="90" width="120" height="60" rx="9" transform="rotate(-0.8 660 120)" fill="#6CCFC4"/>
+          <rect x="750" y="90" width="110" height="60" rx="9" transform="rotate(0.8 805 120)" fill="#FFFFFF"/>
+          <rect x="460" y="250" width="400" height="44" rx="9" transform="rotate(-0.2 660 272)" fill="#FFF2EA"/>
+          <path d="M154 120 L176 120" marker-end="url(#s5cAr)"/>
+          <path d="M434 120 L456 120" marker-end="url(#s5cAr)"/>
+          <path d="M574 120 L596 120" marker-end="url(#s5cAr)"/>
+          <path d="M724 120 L746 120" marker-end="url(#s5cAr)"/>
+          <path d="M805 154 L805 244" marker-end="url(#s5cAr)"/>
+        </g>
+
+        <text class="s5cL" x="44" y="116">terraform plan</text>
+        <text class="s5cS" x="44" y="134">the plan stage</text>
+
+        <rect x="192" y="68" width="226" height="146" rx="7" fill="#FFFFFF"/>
+        <text class="s5cH" x="204" y="88">resource_changes[ ]</text>
+        <text class="s5cS" x="204" y="108">address</text>
+        <text class="s5cS" x="204" y="126">type</text>
+        <text class="s5cL" x="204" y="144">change.actions</text>
+        <text class="s5cS" x="204" y="162">change.before</text>
+        <text class="s5cS" x="204" y="180">change.after</text>
+        <text class="s5cS" x="204" y="202">one entry per resource</text>
+
+        <text class="s5cL" x="472" y="116">input.tfplan</text>
+        <text class="s5cS" x="472" y="134">post-plan only</text>
+
+        <text class="s5cL" x="612" y="112">Rule body</text>
+        <text class="s5cS" x="612" y="128" style="fill:#2B1710">type, actions,</text>
+        <text class="s5cS" x="612" y="142" style="fill:#2B1710">after.tags</text>
+
+        <text class="s5cL" x="762" y="116">deny</text>
+        <text class="s5cS" x="762" y="134">set of strings</text>
+
+        <text class="s5cL" x="476" y="277">Empty set: rule passes. Any string: rule fails.</text>
+
+        <text class="s5cA" x="30" y="256">CHANGE.ACTIONS IS A LIST</text>
+        <text class="s5cS" x="30" y="276">["no-op"] ["create"] ["update"] ["delete"]</text>
+        <text class="s5cS" x="30" y="294">["delete","create"] ["create","delete"] ["read"]</text>
+
+        <text class="s5cN" x="30" y="322">Field names from HashiCorp's JSON output format; input name and deny contract from Scalr's OPA page.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - a rule reads type and actions from each entry; one string in deny is a failure</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Scalr's contract for a rule<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr is strict about the shape and relaxed about everything else. The package must be <code>terraform</code>. The plan arrives as <code>input.tfplan</code>, usually imported as <code>import input.tfplan as tfplan</code> (and the run context as <code>import input.tfrun as tfrun</code>). And "Scalr requires that the OPA evaluation returns an array of strings named <code>deny</code>." If <code>deny</code> holds any value, the policy has failed; the strings become the messages on the run.</p>
+        <p>Rego itself is a query language, not a script: OPA's docs say it "was inspired by Datalog and extends it to support structured document models such as JSON." Each line in a rule body is a condition; the message is added only if every line holds for some resource. Write the messages for the tired person who will read them: name the resource address and the thing to fix.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Read the whole actions list<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>HashiCorp's JSON format lists every valid <code>change.actions</code> value: <code>["no-op"]</code>, <code>["create"]</code>, <code>["read"]</code>, <code>["update"]</code>, <code>["delete", "create"]</code>, <code>["create", "delete"]</code> and <code>["delete"]</code>. The two-item lists are replacements: destroy then create (Terraform's default) and create before destroy. HashiCorp's advice for tooling is to "just scan the list for "delete" to recognize all three situations".</p>
+        <p>Scalr's own examples page has a rule that reads only the last action, <code>resource.change.actions[count(resource.change.actions) - 1]</code>, written for refusing to destroy a Scalr workspace that still holds state. Copied into a database rule, it sees "create" as the last action of a default replace and lets the replace through. Ironbark's rule uses <code>"delete" in resource.change.actions</code> instead; session 6 plants the last-action version on purpose and shows its self-test catching it. Reading the plan's human symbols is taught in <a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/courses/05-read-a-plan-like-a-reviewer.html">Learn Terraform, session 5</a>.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Where the JSON comes from, in OPA's own tutorial<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr hands the plan JSON to your policy for you. OPA's Terraform tutorial shows the same steps by hand, which is the clearest way to see that a policy reads a file, not a terminal: "Use the command terraform show to convert the Terraform plan into JSON so that OPA can read the plan."</p>
+        <div class="prompt-box good"><span class="label">★ From OPA's Terraform tutorial (illustrative, nothing to run here)</span>terraform plan --out tfplan.binary
+terraform show -json tfplan.binary &gt; tfplan.json
+opa exec --decision terraform/analysis/authz --bundle policy/ tfplan.json</div>
+        <p>One difference to notice: the tutorial's policy imports <code>input as tfplan</code>, because its input is the bare plan. In Scalr the plan sits one level down at <code>input.tfplan</code>, next to <code>input.tfrun</code>. A rule copied from the tutorial needs that import changed before Scalr will evaluate it the way you expect.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The format was designed for exactly this check.</strong> HashiCorp's JSON output documentation explains why a replacement is written as two actions in either order, and tells tool authors to "just scan the list for "delete" to recognize all three situations". A delete rule that reads one position in the list is ignoring advice written for the person writing it.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Write three rules and predict each verdict</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">You will write Ironbark's three rules in full (Constructed Ironbark Freight example), read one plan's JSON the way a rule does, then predict how five plans from one week fare in prod-lake and dev-lake. Fill the grid in your head or on paper first. The widget only checks you after you commit to an answer.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 322" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="An empty grid to fill: five rows, one per plan, and three columns, one per rule. Rows: 1 Retag the raw bucket, prod-lake. 2 New archive bucket, no cost centre, prod-lake, highlighted. 3 Exports bucket opened to the public, prod-lake. 4 Rename the orders database, prod-lake. 5 Same rename, in dev, dev-lake. Columns: Required tags, No public S3, No delete of a database. Every cell is blank, to be predicted.">
+        <defs>
+          <filter id="s5dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="59" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s5dHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s5dAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s5dL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s5dS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s5dA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s5dC { font: 700 11px Inter, sans-serif; fill: #983403; text-anchor: middle; }
+          .s5dN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s5dA" x="30" y="42">PLAN (WORKSPACE)</text>
+        <text class="s5dC" x="430" y="42">REQUIRED TAGS</text>
+        <text class="s5dC" x="606" y="42">NO PUBLIC S3</text>
+        <text class="s5dC" x="782" y="28">NO DELETE OF</text>
+        <text class="s5dC" x="782" y="42">A DATABASE</text>
+
+        <g filter="url(#s5dSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="54" width="300" height="40" rx="8" transform="rotate(-0.4 180 74)" fill="#FFF2EA"/>
+          <rect x="30" y="102" width="300" height="40" rx="8" transform="rotate(0.4 180 122)" fill="#6CCFC4"/>
+          <rect x="30" y="150" width="300" height="40" rx="8" transform="rotate(-0.3 180 170)" fill="#FFF2EA"/>
+          <rect x="30" y="198" width="300" height="40" rx="8" transform="rotate(0.3 180 218)" fill="#FFF2EA"/>
+          <rect x="30" y="246" width="300" height="40" rx="8" transform="rotate(-0.4 180 266)" fill="#FFF2EA"/>
+          <g stroke-dasharray="5 5" fill="#FFFFFF">
+            <rect x="350" y="54" width="160" height="40" rx="8"/><rect x="526" y="54" width="160" height="40" rx="8"/><rect x="702" y="54" width="160" height="40" rx="8"/>
+            <rect x="350" y="102" width="160" height="40" rx="8"/><rect x="526" y="102" width="160" height="40" rx="8"/><rect x="702" y="102" width="160" height="40" rx="8"/>
+            <rect x="350" y="150" width="160" height="40" rx="8"/><rect x="526" y="150" width="160" height="40" rx="8"/><rect x="702" y="150" width="160" height="40" rx="8"/>
+            <rect x="350" y="198" width="160" height="40" rx="8"/><rect x="526" y="198" width="160" height="40" rx="8"/><rect x="702" y="198" width="160" height="40" rx="8"/>
+            <rect x="350" y="246" width="160" height="40" rx="8"/><rect x="526" y="246" width="160" height="40" rx="8"/><rect x="702" y="246" width="160" height="40" rx="8"/>
+          </g>
+        </g>
+
+        <text class="s5dL" x="44" y="71">1 · Retag the raw bucket</text>
+        <text class="s5dS" x="44" y="86">prod-lake</text>
+        <text class="s5dL" x="44" y="119">2 · New archive bucket, no cost centre</text>
+        <text class="s5dS" x="44" y="134" style="fill:#2B1710">prod-lake · its JSON is in step 4</text>
+        <text class="s5dL" x="44" y="167">3 · Exports bucket opened to the public</text>
+        <text class="s5dS" x="44" y="182">prod-lake</text>
+        <text class="s5dL" x="44" y="215">4 · Rename the orders database</text>
+        <text class="s5dS" x="44" y="230">prod-lake</text>
+        <text class="s5dL" x="44" y="263">5 · Same rename, in dev</text>
+        <text class="s5dS" x="44" y="278">dev-lake</text>
+
+        <text class="s5dN" x="30" y="310">Write pass, fail or not run in each cell, then pick each run's outcome in the widget. Plans are constructed.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - fifteen blank cells: one verdict per plan per rule, before you pick a run outcome</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Write the tags rule.</strong> Ironbark requires three tags (owner, cost_centre, data_class) on its buckets, databases and Glue jobs, whenever one is created or updated. The rule walks every resource change, keeps those types and actions, and adds one message per missing tag.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · required_tags.rego (constructed)</span>package terraform
+import rego.v1
+import input.tfplan as tfplan
+
+tagged_types := {"aws_s3_bucket", "aws_db_instance", "aws_glue_job"}
+required_tags := {"owner", "cost_centre", "data_class"}
+
+deny contains msg if {
+    resource := tfplan.resource_changes[_]
+    resource.type in tagged_types
+    some action in resource.change.actions
+    action in {"create", "update"}
+    some tag in required_tags
+    not resource.change.after.tags[tag]
+    msg := sprintf("%s is missing the %s tag", [resource.address, tag])
+}</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the public bucket rule.</strong> An S3 public access block has four settings, and Ironbark wants all four true. Any created or updated block with one setting that is not true, including one left out, fails.</p>
+        <div class="prompt-box good"><span class="label">★ Step 2 · no_public_s3.rego (constructed)</span>package terraform
+import rego.v1
+import input.tfplan as tfplan
+
+block_settings := {"block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"}
+
+deny contains msg if {
+    resource := tfplan.resource_changes[_]
+    resource.type == "aws_s3_bucket_public_access_block"
+    some action in resource.change.actions
+    action in {"create", "update"}
+    some setting in block_settings
+    value := object.get(resource.change.after, setting, "unset")
+    value != true
+    msg := sprintf("%s sets %s to %v; all four must be true", [resource.address, setting, value])
+}</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the database rule.</strong> This one scans the whole actions list, so a replace in either order counts as a delete. It is the same rule session 6's bench runs.</p>
+        <div class="prompt-box good"><span class="label">★ Step 3 · no_prod_db_delete.rego (constructed)</span>package terraform
+import rego.v1
+import input.tfplan as tfplan
+
+deny contains msg if {
+    resource := tfplan.resource_changes[_]
+    resource.type in {"aws_db_instance", "aws_rds_cluster"}
+    "delete" in resource.change.actions
+    msg := sprintf("%s will be deleted (actions: %v)", [resource.address, resource.change.actions])
+}</div>
+      </div>
+      <div class="step">
+        <p><strong>Read plan 2 the way a rule does.</strong> Here is the bucket entry from plan 2's <code>resource_changes</code>. Run each rule over it in your head: which line of which rule matches, and which tag is missing? (The plan also creates a public access block for the bucket with all four settings true.)</p>
+        <div class="prompt-box good"><span class="label">★ Step 4 · Plan 2, one resource_changes entry (constructed)</span>{
+  "address": "aws_s3_bucket.scan_archive",
+  "mode": "managed",
+  "type": "aws_s3_bucket",
+  "name": "scan_archive",
+  "change": {
+    "actions": ["create"],
+    "before": null,
+    "after": {
+      "bucket": "ironbark-scan-archive",
+      "tags": {
+        "owner": "data-platform",
+        "data_class": "internal"
+      }
+    }
+  }
+}</div>
+      </div>
+      <div class="step">
+        <p><strong>Fill the grid, then predict the run.</strong> For each plan, decide each rule's verdict, then apply the workspace's policy group: prod-lake gets prod-guardrails and has auto-apply off; dev-lake gets dev-guardrails and has auto-apply on. Choose one outcome per plan below. The engine evaluates the same three rules and levels.</p>
+      </div>
+    </div>
+
+    <div class="pac-bench" data-mode="predict"></div>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Check your five against the engine.</strong> When you have picked all five, the widget should read 5 of 5 predicted correctly. The reasons, as the engine gives them:</p>
+        <div class="prompt-box good"><span class="label">★ Step 6 · The five verdicts (constructed)</span>1 · Retag the raw bucket (prod-lake)               waits for approval   every rule passes
+2 · New archive bucket, no cost centre (prod-lake) needs override       failed Required tags (soft-mandatory)
+3 · Exports bucket opened to the public (prod-lake) blocked             failed No public S3 (hard-mandatory)
+4 · Rename the orders database (prod-lake)         blocked              failed No delete of a database (hard-mandatory)
+5 · Same rename, in dev (dev-lake)                 applies              dev has no database rule; auto-apply is on</div>
+      </div>
+      <div class="step">
+        <p><strong>Notice the two that surprise people.</strong> Plan 1 passes every rule and still does not apply: prod-lake has auto-apply off, so it waits for a person with <code>runs:apply</code>. Plan 5 is the same rename as plan 4 and applies, because dev-guardrails does not list the database rule. And plan 2 on its merge request is a plan-only run, where soft-mandatory behaves like hard: the merge request fails, and the override question only arises on the apply run after the merge.</p>
+      </div>
+      <div class="step">
+        <p><strong>Leave room for one more rule.</strong> Prod's auto-apply is off by setting, which someone could change. The pre-plan rule that refuses any prod run with auto-apply on reads <code>tfrun</code>, not <code>tfplan</code>, and is shown in session 6's Part 1. Decide now which group it belongs in and at what level; you will check your answer there.</p>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>Test a rule against a plan that should pass, not only one that should fail.</strong> A rule that denies everything also catches plan 3. Plan 1 is the check that your conditions are narrow enough; keep one clean plan beside every bad one when you change a rule.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 6</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Run plan 4 through the last-action version on paper.</strong> Replace <code>"delete" in resource.change.actions</code> with a check on the last action only, then walk <code>["delete", "create"]</code> and <code>["create", "delete"]</code> through it. Write down which replace it misses and why.</li>
+      <li><strong>Pick three rules for your own stack.</strong> Name the one change you never want applied, the one you want a person to decide, and the one you only want to hear about. Give each a level, and say what a false positive would cost.</li>
+      <li><strong>Find the plan-only trap.</strong> For each rule you chose, write what the merge request shows on a dry run if it fails at soft-mandatory. Is that what your reviewers expect?</li>
+      <li><strong>Name the override holder.</strong> Write the name or team who would hold <code>policy-checks:override</code> on your prod environment, and one sentence on why them and not the author of the change. Bring it to session 6.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 5 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · A post-plan policy set to hard-mandatory fails on a run in prod-lake. What happens?</p>
+      <button class="qopt" type="button">A · The run waits in policy_override until someone with policy-checks:override decides</button>
+      <button class="qopt" type="button">B · A warning is printed and the run continues to apply approval</button>
+      <button class="qopt" type="button">C · The run goes into an errored state with an error message, and no override is possible</button>
+      <button class="qopt" type="button">D · The run applies, but the failure is recorded in the run history</button>
+      <p class="qwhy">Scalr: hard-mandatory "Causes the run to go into an errored state with an error message." Waiting for an override is soft-mandatory; a warning is advisory.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">2 · Which input can a pre-plan policy not see?</p>
+      <button class="qopt" type="button">A · tfplan, because the plan has not run yet</button>
+      <button class="qopt" type="button">B · tfrun, because the run has not started yet</button>
+      <button class="qopt" type="button">C · The workspace's auto-apply setting</button>
+      <button class="qopt" type="button">D · It sees everything a post-plan policy sees</button>
+      <p class="qwhy">Pre-plan checks see tfrun only, which includes the workspace and its settings. tfplan exists only after the plan, so rules about resources must be post-plan.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">3 · Why must a rule that refuses database deletes scan the whole change.actions list?</p>
+      <button class="qopt" type="button">A · Because Scalr only passes the first action to the policy</button>
+      <button class="qopt" type="button">B · Because delete is always the last action in the list</button>
+      <button class="qopt" type="button">C · Because Rego cannot index into a list</button>
+      <button class="qopt" type="button">D · Because a default replace is ["delete", "create"], whose last action is create, so a last-action check lets it through</button>
+      <p class="qwhy">HashiCorp lists both replace orders and advises to "just scan the list for "delete"". Reading only the last action misses the default destroy-then-create replace.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Policy as Code (OPA)</span><span class="note">GitOps model, tfrun and tfplan, pre-plan and post-plan, the deny contract, three enforcement levels, plan-only behaviour, scalr-policy.hcl, impact analysis and mocks; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Examples / Use Cases</span><span class="note">The last-action example rule for workspaces, and the pre-plan auto-apply rule pointed to in session 6; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Structuring Scalr</span><span class="note">Policy groups created at admin scope and assigned to environments; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr API reference: Get a Run</span><span class="note">The policy_override status and its meaning; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">OPA docs: Policy Language, Terraform</span><span class="note">Rego's Datalog roots; terraform show -json and opa exec from the Terraform tutorial; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">HashiCorp: JSON Output Format</span><span class="note">resource_changes fields, the seven valid actions lists, scan the list for delete; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Hard gates or advisory first</span><span class="note">Taught as a contested question, both sides; no study read settles it</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">HCP Terraform policy sets</span><span class="note">One line of contrast on enforcement level names; read 2026-12-01, not compared further</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its policy repository, groups, hcl files, rules and five plans are invented for teaching</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 5 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Policy group</b><span>A Git repository of rego files plus scalr-policy.hcl, created at account scope and linked to environments with Enforce run policy group.</span></div>
+      <div class="cheat-item"><b>scalr-policy.hcl</b><span>version = "v1" and one policy block per rule with enabled and enforcement_level; unlisted rego files are ignored.</span></div>
+      <div class="cheat-item"><b>Three levels</b><span>hard-mandatory: errored. soft-mandatory: waits for policy-checks:override. advisory: warning, run continues.</span></div>
+      <div class="cheat-item"><b>Plan-only runs</b><span>Soft-mandatory behaves like hard-mandatory and fails the merge request; overrides belong to the apply run.</span></div>
+      <div class="cheat-item"><b>Pre-plan vs post-plan</b><span>Pre-plan sees tfrun only; post-plan sees tfrun and tfplan. Resource rules must be post-plan.</span></div>
+      <div class="cheat-item"><b>The Rego contract</b><span>package terraform, import input.tfplan as tfplan, a set named deny; any string in it is a failure. Scan the whole actions list for "delete".</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>The rules can stop a plan; session 6 decides who says yes to the rest. Approvals with runs:apply and auto-apply off in prod, drift detection for the changes made after the apply, and the policy gate bench, where your three rules meet five plans, an all-advisory gate and a wildcard sub, and a planted fault proves the self-test works.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 5 of 6 · learn-gitlab-scalr-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="04-oidc-replaces-stored-keys.html">← Prev: OIDC replaces stored keys</a> &nbsp;·&nbsp; <a href="06-approvals-drift-and-the-policy-gate-bench.html">Next: Approvals, drift and the policy gate bench →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/pac-sample.js?v=1"></script>
+<script src="../assets/pac-live.js?v=2"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>

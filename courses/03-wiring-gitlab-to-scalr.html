@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 3 of 6. Connect GitLab to Scalr as a VCS provider, decide which merge requests trigger which workspace, and weigh VCS-driven runs against CLI-driven runs from a GitLab CI job.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Wiring GitLab to Scalr - learn gitlab scalr aws with phoebe">
+<meta property="og:description" content="Session 3 of 6. Who starts the run: Scalr watching GitLab, or a GitLab CI job holding a Scalr token? Both, taught honestly.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/courses/03-wiring-gitlab-to-scalr.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Wiring GitLab to Scalr - learn gitlab scalr aws with phoebe">
+<meta name="twitter:description" content="Session 3 of 6. VCS-driven or CLI-driven: which merge request starts which run.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 3 · Wiring GitLab to Scalr - learn gitlab scalr aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-gitlab-scalr-aws-with-phoebe</a> / Session 3 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Platform as Code: GitLab, Scalr, AWS with Phoebe · Session 3 of 6</div>
+    <h1>Wiring <span class="accent">GitLab to Scalr</span></h1>
+    <p class="sub">Session 2 gave Ironbark an account, two environments and three workspaces. They are empty rooms until something starts a run in them. Tonight we connect GitLab, decide which changed file wakes which workspace, and face the choice every team argues about: let Scalr watch the repository, or let a GitLab pipeline drive Scalr from a CI job. Both work. They put the trigger, and a token, in different places.</p>
+    <div class="chip-row">
+      <span class="chip level">🟡 Core</span>
+      <span class="chip audience">Platform and data engineers who read Terraform and .gitlab-ci.yml but have never used a remote-run platform</span>
+      <span class="chip audience">Browser only, no accounts needed</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Connect, trigger, choose a driver</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: three Ironbark repos</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">The first of the four questions was "who ran the plan?" On a governed path the answer is always a Scalr run in a workspace. What this session settles is the step before it: what started that run. In the Constructed Ironbark Freight example there are three GitLab projects, ironbark/platform-infra, ironbark/policies and ironbark/data-app, and they do not all want the same answer. Scalr's GitLab, VCS, runs and CLI pages were read on 2026-12-01; where those pages are silent, this page says so rather than guessing.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> A decision for each of Ironbark's three repositories, VCS-driven, CLI-driven or not a workspace at all, with a one-line reason each. Plus the workspace settings for the monorepo, an illustrative pipeline for the app repo, and a clear list of what Scalr does and does not write back to a GitLab merge request.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers the GitLab VCS provider in Scalr</span>
+      <h2>Connecting GitLab as a VCS provider</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">The connection is made once, by an admin, and then every workspace that wants a repository picks it. On the GitLab side it is an OAuth application; on the Scalr side it is a VCS provider created at account scope. The person who authorises it matters more than it looks, because Scalr acts in GitLab with what that person can see and do.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Three panels. In GitLab: an OAuth application with scopes api, read_repository and profile, marked Confidential, authorised by a user with at least the maintainer role. In Scalr at account scope: Integrations, where the VCS provider is created. Per workspace: dev-lake and prod-lake each link a repository and branch through that VCS provider. Notes: self-managed GitLab must allow requests to the local network from webhooks and services; the exact webhook events are not documented on the page read.">
+        <defs>
+          <filter id="s3aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="31" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s3aHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s3aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s3aH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s3aL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s3aS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s3aA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s3aN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s3aA" x="30" y="34">1 · IN GITLAB</text>
+        <text class="s3aA" x="330" y="34">2 · IN SCALR, ACCOUNT SCOPE</text>
+        <text class="s3aA" x="680" y="34">3 · PER WORKSPACE</text>
+
+        <g filter="url(#s3aSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="46" width="250" height="184" rx="12" transform="rotate(-0.3 155 138)" fill="#FFF2EA"/>
+          <rect x="330" y="46" width="300" height="184" rx="12" transform="rotate(0.3 480 138)" fill="#FFF2EA"/>
+          <rect x="680" y="46" width="170" height="184" rx="12" transform="rotate(-0.3 765 138)" fill="#FFFFFF"/>
+          <rect x="46" y="80" width="218" height="88" rx="8" transform="rotate(-1 155 124)" fill="#FFFFFF"/>
+          <rect x="346" y="84" width="118" height="52" rx="8" transform="rotate(1 405 110)" fill="#FFFFFF"/>
+          <rect x="494" y="84" width="122" height="52" rx="8" transform="rotate(-1.2 555 110)" fill="#6CCFC4"/>
+          <rect x="694" y="80" width="142" height="50" rx="8" transform="rotate(1.2 765 105)" fill="#FFF2EA"/>
+          <rect x="694" y="150" width="142" height="50" rx="8" transform="rotate(-1 765 175)" fill="#FFF2EA"/>
+          <path d="M268 122 L340 112" marker-end="url(#s3aAr)"/>
+          <path d="M466 110 L488 110" marker-end="url(#s3aAr)"/>
+          <path d="M620 104 L688 102" marker-end="url(#s3aAr)"/>
+          <path d="M620 122 L688 168" marker-end="url(#s3aAr)"/>
+        </g>
+
+        <text class="s3aH" x="46" y="68">GitLab or GitLab Enterprise</text>
+        <text class="s3aL" x="58" y="102">OAuth application</text>
+        <text class="s3aS" x="58" y="122">scopes: api, read_repository,</text>
+        <text class="s3aS" x="58" y="138">profile</text>
+        <text class="s3aS" x="58" y="156">marked Confidential</text>
+        <text class="s3aS" x="46" y="196">authorised by a user with</text>
+        <text class="s3aL" x="46" y="214">at least maintainer</text>
+
+        <text class="s3aH" x="346" y="68">Scalr account ironbark</text>
+        <text class="s3aL" x="356" y="106">Integrations</text>
+        <text class="s3aS" x="356" y="124">admin only</text>
+        <text class="s3aL" x="504" y="106">VCS provider</text>
+        <text class="s3aS" x="504" y="124" style="fill:#2B1710">type: GitLab</text>
+        <text class="s3aS" x="346" y="174">created once, by the account admin;</text>
+        <text class="s3aS" x="346" y="192">workspaces then choose it, with a repo</text>
+        <text class="s3aS" x="346" y="210">and a branch, in their VCS settings</text>
+
+        <text class="s3aL" x="706" y="102">dev-lake</text>
+        <text class="s3aS" x="706" y="120">repo + branch</text>
+        <text class="s3aL" x="706" y="172">prod-lake</text>
+        <text class="s3aS" x="706" y="190">repo + branch</text>
+
+        <text class="s3aN" x="30" y="258">Self-managed GitLab: an admin enables "Allow requests to the local network from webhooks and services".</text>
+        <text class="s3aN" x="30" y="280">The exact webhook events Scalr registers are not documented on the page read. Ironbark names are constructed.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - one OAuth application in GitLab becomes one VCS provider in Scalr, and each workspace picks it with its own repo and branch</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>The steps, and what gets created where<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's GitLab page describes the connection as an account-scope job, made under <strong>Integrations</strong>, where you choose GitLab or GitLab Enterprise (the self-managed, on-premises kind). The order is:</p>
+        <table class="clean">
+          <tr><th>Where</th><th>What you create</th></tr>
+          <tr><td>GitLab</td><td>An OAuth application, marked Confidential, with the scopes <code>api</code>, <code>read_repository</code> and <code>profile</code></td></tr>
+          <tr><td>Scalr, account scope</td><td>A VCS provider of type GitLab, filled in from that application and then authorised</td></tr>
+          <tr><td>Scalr, each workspace</td><td>VCS settings that pick the provider, a repository and a branch (Part 2)</td></tr>
+        </table>
+        <p>Two things follow from that shape. The provider is shared: Ironbark has one GitLab connection, not one per workspace. And the <code>api</code> scope is broad, so the application belongs to the platform team's admin, not to whichever engineer set up the first workspace.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Who authorises it, and why maintainer matters<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The OAuth flow ends with a real GitLab user clicking authorise, and Scalr's docs are explicit that this user "needs at least the <code>maintainer</code> role in Gitlab". Below that role, the connection cannot do what a VCS-driven workspace needs on the repository.</p>
+        <p>The practical reading for Ironbark: the authorising user should be an account that outlives any one person, held by the platform team, with maintainer on ironbark/platform-infra and ironbark/data-app. If the authorising person leaves and their GitLab account is removed, plan for the connection to need re-authorising. The docs read do not describe that case, so treat it as a question to test, not a fact.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>gitlab.com or self-managed: the network setting<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>On gitlab.com there is nothing extra to set. On a self-managed GitLab, Scalr's page asks the GitLab admin to enable "Allow requests to the local network from webhooks and services". The reason is that webhooks are how GitLab tells Scalr a merge request was opened or merged, and a locked-down self-managed instance may refuse to send them.</p>
+        <p>What the page does <strong>not</strong> tell you: the exact webhook events Scalr registers in your project, or the exact kind of token it stores after the OAuth flow. Neither is documented on the Scalr GitLab page read on 2026-12-01. If your security team asks, the honest answer is "we will look in the project's webhook settings after connecting", not a list from memory.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The connection inherits a person.</strong> Scalr's GitLab documentation: "the user who does the authentication needs at least the <code>maintainer</code> role in Gitlab". That one sentence is a governance decision hiding in a setup guide. Whoever clicks authorise lends Scalr their reach into GitLab, so choose that person, or that service account, as deliberately as you would choose who holds <code>runs:apply</code>.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers VCS-driven workspaces, triggers and merge request feedback</span>
+      <h2>VCS-driven workspaces: dry run on the merge request, apply on merge</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A VCS-driven workspace watches one branch of one repository. When a merge request touches the files it cares about, Scalr runs a dry run and comments on the merge request; when the merge lands, it runs the apply. In a monorepo the whole game is "the files it cares about": the working directory and the trigger strategy decide which merge request wakes which workspace.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two merge requests on the left. MR A changes modules/s3/main.tf and docs/runbook.md. MR B changes envs/prod/lake.tf. In the middle, three workspaces. dev-lake has working directory envs/dev and trigger patterns envs/dev/, modules/s3/ and not star dot md. prod-lake has working directory envs/prod and patterns envs/prod/, modules/s3/ and not star dot md. prod-reporting is CLI-driven and not linked to this repository. On the right: dev-lake gets a dry run for MR A only; prod-lake gets dry runs for MR A and MR B; prod-reporting gets no VCS runs. The repository ironbark/platform-infra has folders envs/dev, envs/prod, modules/s3 and docs.">
+        <defs>
+          <filter id="s3bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="47" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s3bHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s3bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s3bH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s3bL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s3bS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s3bA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s3bN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s3bA" x="30" y="34">CHANGED PATHS</text>
+        <text class="s3bA" x="330" y="34">WORKSPACE · WORKING DIR · TRIGGER PATTERNS</text>
+        <text class="s3bA" x="720" y="34">DRY RUN?</text>
+
+        <g filter="url(#s3bSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="50" width="230" height="96" rx="10" transform="rotate(-1 145 98)" fill="#6CCFC4"/>
+          <rect x="30" y="196" width="230" height="74" rx="10" transform="rotate(1.2 145 233)" fill="#FFFFFF"/>
+          <rect x="330" y="50" width="330" height="80" rx="10" transform="rotate(0.4 495 90)" fill="#FFF2EA"/>
+          <rect x="330" y="148" width="330" height="80" rx="10" transform="rotate(-0.4 495 188)" fill="#FFF2EA"/>
+          <rect x="330" y="246" width="330" height="80" rx="10" transform="rotate(0.3 495 286)" fill="#FFFFFF" stroke-dasharray="6 5"/>
+          <rect x="720" y="56" width="130" height="68" rx="8" transform="rotate(-1.5 785 90)" fill="#FFFFFF"/>
+          <rect x="720" y="154" width="130" height="68" rx="8" transform="rotate(1.2 785 188)" fill="#FFFFFF"/>
+          <rect x="720" y="252" width="130" height="68" rx="8" transform="rotate(-1 785 286)" fill="#FFFFFF"/>
+          <path d="M264 92 L324 90" marker-end="url(#s3bAr)"/>
+          <path d="M264 112 L324 180" marker-end="url(#s3bAr)"/>
+          <path d="M264 228 L324 196" marker-end="url(#s3bAr)"/>
+          <path d="M664 90 L714 90" marker-end="url(#s3bAr)"/>
+          <path d="M664 188 L714 188" marker-end="url(#s3bAr)"/>
+          <rect x="30" y="346" width="820" height="44" rx="10" transform="rotate(-0.2 440 368)" fill="url(#s3bHc)"/>
+        </g>
+
+        <text class="s3bH" x="46" y="74">MR A (constructed)</text>
+        <text class="s3bS" x="46" y="96" style="fill:#2B1710">modules/s3/main.tf</text>
+        <text class="s3bS" x="46" y="114" style="fill:#2B1710">docs/runbook.md</text>
+        <text class="s3bS" x="46" y="132" style="fill:#2B1710">a shared module and a doc</text>
+        <text class="s3bH" x="46" y="222">MR B (constructed)</text>
+        <text class="s3bS" x="46" y="242">envs/prod/lake.tf</text>
+        <text class="s3bS" x="46" y="258">one environment only</text>
+
+        <text class="s3bH" x="346" y="74">dev-lake · working dir envs/dev</text>
+        <text class="s3bS" x="346" y="94">Trigger Patterns:</text>
+        <text class="s3bS" x="346" y="112">envs/dev/   modules/s3/   !*.md</text>
+        <text class="s3bH" x="346" y="172">prod-lake · working dir envs/prod</text>
+        <text class="s3bS" x="346" y="192">Trigger Patterns:</text>
+        <text class="s3bS" x="346" y="210">envs/prod/   modules/s3/   !*.md</text>
+        <text class="s3bH" x="346" y="270">prod-reporting · CLI-driven</text>
+        <text class="s3bS" x="346" y="290">not linked to this repository; its runs</text>
+        <text class="s3bS" x="346" y="308">come from a CI job in ironbark/data-app</text>
+
+        <text class="s3bL" x="734" y="82">MR A: dry run</text>
+        <text class="s3bS" x="734" y="102">MR B: no run</text>
+        <text class="s3bL" x="734" y="180">MR A: dry run</text>
+        <text class="s3bL" x="734" y="200">MR B: dry run</text>
+        <text class="s3bS" x="734" y="280">no VCS runs</text>
+        <text class="s3bS" x="734" y="298">from this repo</text>
+
+        <rect x="44" y="356" width="790" height="24" rx="5" fill="#FFFFFF"/>
+        <text class="s3bL" x="54" y="373">ironbark/platform-infra (constructed):   envs/dev/    envs/prod/    modules/s3/    docs/</text>
+
+        <text class="s3bN" x="30" y="412">Pattern syntax as in Scalr's docs; !*.md is Scalr's own example, the directory patterns are illustrative.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - a changed path matches a pattern, the pattern belongs to a workspace, and only that workspace gets a dry run</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Working directory and trigger strategy<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A VCS-driven workspace's settings name a branch, a <strong>Terraform working directory</strong> (the folder inside the repository where its root module lives) and a <strong>trigger strategy</strong>. Scalr's VCS page documents three strategies by name:</p>
+        <table class="clean">
+          <tr><th>Strategy</th><th>What it is for</th></tr>
+          <tr><td>Any Changes</td><td>The simplest setting; fine for a repository with one root module</td></tr>
+          <tr><td>Trigger Patterns</td><td>A list of patterns for the paths that should start a run; the docs' examples include <code>my/awesome/workdir/</code>, <code>modules/core/iam/teams</code> and <code>!*.md</code></td></tr>
+          <tr><td>Directories with trigger prefixes</td><td>Directory prefixes that should start a run</td></tr>
+        </table>
+        <p>One rule from the docs to remember: "Patterns can be used in combination with a working directory, but not with trigger prefixes." Ironbark uses working directories plus Trigger Patterns, so a change to the shared <code>modules/s3/</code> wakes both lake workspaces, and a doc-only change wakes neither. The pattern syntax is Scalr's; read their docs for its exact rules rather than assuming it matches another tool's globbing. The directory patterns in the figure are illustrative.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What the merge request sees: a dry run and a comment<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>When a merge request is opened against the linked branch and touches the workspace's working directory or patterns, Scalr runs a dry run: plan only, never an apply. The result comes back to GitLab as a <strong>comment on the merge request</strong>. Scalr calls the feature Pull Request Comments; it has to be enabled on the GitLab integration, and the GitLab page notes that "The cost and OPA results will also be displayed".</p>
+        <p>Be precise about what is <strong>not</strong> there:</p>
+        <ul>
+          <li>A commit status or pipeline status written by Scalr to GitLab is not documented. If your merge rules depend on a green status from Scalr, verify it in a test project before you rely on it.</li>
+          <li>"Checks" are GitHub-only: Scalr's VCS page states "Checks are only available for GitHub".</li>
+        </ul>
+        <p>So on GitLab, reviewers read the plan, cost and policy verdict in the comment thread, where they already review the code. Session 5 is about what makes that policy verdict say no.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Skip tokens and comment commands<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p><strong>Skipping a run.</strong> Put <code>[skip ci]</code> or <code>[skip scalr ci]</code> in the first line of the head commit message and Scalr will not start a run for it. The docs suggest the second form: "Use <code>[skip scalr ci]</code> to avoid conflict with other CI tools that use the same message." That matters in GitLab, where <code>[skip ci]</code> also skips the GitLab pipeline.</p>
+        <p><strong>Comment commands.</strong> Scalr supports Atlantis-style commands typed as merge request comments:</p>
+        <table class="clean">
+          <tr><th>Command</th><th>GitLab</th></tr>
+          <tr><td><code>/scalr plan</code></td><td>Documented as supported</td></tr>
+          <tr><td><code>/scalr apply</code></td><td>Documented as supported</td></tr>
+          <tr><td><code>/scalr approve</code>, <code>/scalr decline</code></td><td>Documented for GitHub and Azure DevOps only: "As of right now, GitHub and Azure DevOps are supported"</td></tr>
+        </table>
+        <p>For Ironbark that means a prod approval cannot be given from the GitLab comment thread on the evidence read; it is given on the run in Scalr (session 6). Re-check this before delivery, because the docs say other providers "will be added soon".</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The dry run is tied to the branch, not to the repository.</strong> Scalr's VCS documentation: "Scalr will execute a dry run (plan-only) upon creating a pull request against the branch the workspace is linked to". A merge request into some other branch gets nothing from that workspace. When a team says "Scalr didn't plan my change", the first two things to check are the target branch and whether a changed path matched the workspace's patterns.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers CLI-driven runs from a GitLab CI job</span>
+      <h2>CLI-driven runs from a GitLab CI job, and the trade-off</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">The other way in: a GitLab CI job runs terraform itself, with a remote backend pointing at a Scalr workspace. The run still executes in Scalr, with Scalr's state, provider configuration and policy checks. What changes is who decides when it happens. The pipeline does, which means the pipeline can put builds and tests first, and also means the pipeline must hold a Scalr token.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two lanes. VCS-driven: a merge request is opened or merged in GitLab, Scalr is notified through the VCS provider, a Scalr run executes, and a comment with plan, cost and OPA results goes back to the merge request. CLI-driven: earlier pipeline jobs build and test, a CI job runs terraform plan, a remote backend points at ironbark.scalr.io, and the Scalr run still executes in Scalr. Under the CI job, a Scalr API token stored as a masked and protected GitLab variable.">
+        <defs>
+          <filter id="s3cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="53" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s3cHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s3cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s3cL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s3cS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s3cA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s3cN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s3cA" x="30" y="36">VCS-DRIVEN · Scalr watches GitLab and owns the trigger</text>
+        <text class="s3cA" x="30" y="148">CLI-DRIVEN · a GitLab CI job starts the run</text>
+
+        <g filter="url(#s3cSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="50" width="180" height="58" rx="9" transform="rotate(-0.8 120 79)" fill="#FFFFFF"/>
+          <rect x="240" y="50" width="180" height="58" rx="9" transform="rotate(0.6 330 79)" fill="#FFF2EA"/>
+          <rect x="450" y="50" width="180" height="58" rx="9" transform="rotate(-0.6 540 79)" fill="#6CCFC4"/>
+          <rect x="660" y="50" width="180" height="58" rx="9" transform="rotate(0.8 750 79)" fill="#FFFFFF"/>
+          <path d="M213 79 L234 79" marker-end="url(#s3cAr)"/>
+          <path d="M423 79 L444 79" marker-end="url(#s3cAr)"/>
+          <path d="M633 79 L654 79" marker-end="url(#s3cAr)"/>
+          <rect x="30" y="162" width="180" height="58" rx="9" transform="rotate(0.7 120 191)" fill="#FFFFFF"/>
+          <rect x="240" y="162" width="180" height="58" rx="9" transform="rotate(-0.6 330 191)" fill="#FFF2EA"/>
+          <rect x="450" y="162" width="180" height="58" rx="9" transform="rotate(0.5 540 191)" fill="#FFF2EA"/>
+          <rect x="660" y="162" width="180" height="58" rx="9" transform="rotate(-0.7 750 191)" fill="#6CCFC4"/>
+          <path d="M213 191 L234 191" marker-end="url(#s3cAr)"/>
+          <path d="M423 191 L444 191" marker-end="url(#s3cAr)"/>
+          <path d="M633 191 L654 191" marker-end="url(#s3cAr)"/>
+          <rect x="220" y="244" width="220" height="40" rx="8" transform="rotate(-0.8 330 264)" fill="url(#s3cHc)"/>
+          <path d="M330 240 L330 226" marker-end="url(#s3cAr)"/>
+        </g>
+
+        <text class="s3cL" x="44" y="74">MR opened or merged</text>
+        <text class="s3cS" x="44" y="94">in platform-infra</text>
+        <text class="s3cL" x="254" y="74">Scalr is notified</text>
+        <text class="s3cS" x="254" y="94">through the VCS provider</text>
+        <text class="s3cL" x="464" y="74">Scalr run</text>
+        <text class="s3cS" x="464" y="94" style="fill:#2B1710">dry run, then apply</text>
+        <text class="s3cL" x="674" y="74">Comment on the MR</text>
+        <text class="s3cS" x="674" y="94">plan, cost, OPA results</text>
+
+        <text class="s3cL" x="44" y="186">Earlier jobs</text>
+        <text class="s3cS" x="44" y="206">build, test</text>
+        <text class="s3cL" x="254" y="186">CI job runs terraform</text>
+        <text class="s3cS" x="254" y="206">init, plan</text>
+        <text class="s3cL" x="464" y="186">backend "remote"</text>
+        <text class="s3cS" x="464" y="206">ironbark.scalr.io</text>
+        <text class="s3cL" x="674" y="186">Scalr run</text>
+        <text class="s3cS" x="674" y="206" style="fill:#2B1710">still executes in Scalr</text>
+
+        <rect x="232" y="252" width="196" height="24" rx="5" fill="#FFFFFF"/>
+        <text class="s3cS" x="240" y="268" style="fill:#2B1710">API token, masked + protected</text>
+
+        <text class="s3cN" x="30" y="306">VCS-driven: no Scalr token lives in GitLab. CLI-driven: GitLab orders the jobs, and holds a token.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - both lanes end in a Scalr run; they differ in who starts it and where the token sits</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>CLI-driven setup: the backend block and the token<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's CLI page gives two ways to hand Terraform a token: <code>terraform login &lt;account&gt;.scalr.io</code> on a workstation, or the environment variable <code>TF_TOKEN_&lt;account&gt;_scalr_io</code>, which is the one a CI job uses. The backend is the standard <code>remote</code> backend (HCL and backends are taught in <a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/courses/03-state-is-the-source-of-truth.html">Learn Terraform, session 3</a>):</p>
+        <div class="prompt-box good"><span class="label">★ backend for prod-reporting (illustrative, Constructed Ironbark Freight example)</span>terraform {
+  backend "remote" {
+    hostname     = "ironbark.scalr.io"
+    organization = "prod"            # the Scalr environment, by name or ID
+    workspaces {
+      name = "prod-reporting"
+    }
+  }
+}
+
+# in CI the token arrives as an environment variable:
+# TF_TOKEN_ironbark_scalr_io</div>
+        <p>The surprise for HCP Terraform users is <code>organization</code>: in Scalr it is the environment, not the account. A <code>cloud</code> block is also supported. A workspace driven this way should not also be linked to a repository; Ironbark keeps prod-reporting CLI-only.</p>
+        <p><strong>VCS tasks, a middle path.</strong> Scalr also documents starting a VCS-driven run from a CI job with <code>scalr create-vcs-task</code> (repository id, branch and commit SHA), and says the workspace's <code>auto-queue-runs</code> "has to be set to <code>Never</code>" so Scalr does not also start its own run. Scalr's examples repository contains a <code>.gitlab-ci.yml</code> for this; its body was not read for these sessions, so no snippet here claims to reproduce it.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The token problem<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A CLI-driven job cannot reach Scalr without a Scalr API token, and that token has to live somewhere GitLab can give it to the job: a CI/CD variable. GitLab's two protections for it (variables are taught in <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/courses/b4-variables-artifacts-cache.html">Learn GitLab, session b4</a>):</p>
+        <ul>
+          <li><strong>Masked</strong>: GitLab will "prevent its value from appearing in job logs".</li>
+          <li><strong>Protected</strong>: "available only to pipelines that run on protected branches or protected tags".</li>
+        </ul>
+        <p>Both shrink exposure; neither removes the token. And "protected" has a consequence people find late: a pipeline on an unprotected merge request branch does not get the variable, so that branch cannot run a CLI plan against Scalr with it.</p>
+        <p>Could CI reach Scalr without a stored token? Scalr documents workload identity providers for keyless CI access to its API, but "The example below uses GitHub Actions". Keyless authentication from GitLab CI to Scalr's API is <strong>not verified</strong> on the pages read. Do not plan on it until you have tested it or Scalr documents it.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>VCS-driven or CLI-driven: a contested choice<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Experienced teams land on both sides, for reasons that are sound on each side. Here is the case each one makes; neither is settled.</p>
+        <table class="clean">
+          <tr><th></th><th>VCS-driven</th><th>CLI-driven from a CI job</th></tr>
+          <tr><td>Who starts the run</td><td>Scalr, on merge request open and merge</td><td>The GitLab pipeline, when its rules say so</td></tr>
+          <tr><td>Token in GitLab</td><td>None for Scalr: the OAuth connection does the work</td><td>A Scalr API token in a CI/CD variable</td></tr>
+          <tr><td>Ordering with other work</td><td>Independent of the pipeline; tests run alongside, not before</td><td>The pipeline can build and test first, with <code>rules</code> and <code>needs</code></td></tr>
+          <tr><td>Feedback on the merge request</td><td>A comment with plan, cost and OPA results</td><td>The pipeline job; Scalr's comment feature belongs to VCS-driven workspaces</td></tr>
+          <tr><td>Monorepo fan-out</td><td>Working directories and trigger patterns</td><td>One job per workspace, written in the pipeline</td></tr>
+        </table>
+        <p>The VCS-driven case: fewer secrets, less YAML, and Scalr's own record of what triggered what. The CLI-driven case: one place (the pipeline) orders everything, so infrastructure waits for the build that it deploys. Pipeline ordering is taught in <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/courses/b3-first-gitlab-ci-yml.html">Learn GitLab, session b3</a> and <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/courses/b5-rules-needs-dag.html">session b5</a>. Ironbark uses both, per repository, which is the build-along.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>One word means something else here.</strong> Scalr's CLI documentation: "The environment ID or name can be used as the organization." Teams moving a remote backend from another platform copy their old <code>organization</code> value and get an error, or worse, the wrong environment. In Scalr, <code>organization = "prod"</code> sends the run to Ironbark's prod environment, with prod's policy group and prod's provider configuration.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Choose VCS-driven or CLI-driven for three Ironbark repos</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">Ironbark's platform team has three GitLab projects and one afternoon (Constructed Ironbark Freight example). You will walk each through four questions, write a one-line reason for each decision, then write the settings that follow from it: workspace VCS settings for the monorepo, an illustrative pipeline for the app, and what a reviewer will read on a merge request.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A decision tree. Is it Terraform for a workspace? No: not a workspace, linked as a policy group in session 5, ironbark/policies. Yes: must other jobs run first? Yes: is a Scalr token in CI acceptable? Yes: CLI-driven from CI after build and tests, ironbark/data-app. No: VCS-driven, tests gate the merge. If no other jobs must run first: several workspaces in one repo? Yes: VCS-driven with working directories and trigger patterns, ironbark/platform-infra. No: VCS-driven, one workspace.">
+        <defs>
+          <filter id="s3dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="59" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s3dHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s3dAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s3dL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s3dS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s3dA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s3dN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <g filter="url(#s3dSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="36" width="250" height="54" rx="10" transform="rotate(-0.6 155 63)" fill="#FFFFFF"/>
+          <rect x="330" y="36" width="240" height="54" rx="10" transform="rotate(0.5 450 63)" fill="#6CCFC4"/>
+          <rect x="640" y="36" width="210" height="54" rx="10" transform="rotate(-0.5 745 63)" fill="#FFFFFF"/>
+          <rect x="330" y="132" width="240" height="62" rx="10" transform="rotate(-0.5 450 163)" fill="#FFFFFF"/>
+          <rect x="30" y="132" width="250" height="62" rx="10" transform="rotate(0.8 155 163)" fill="#FFF2EA"/>
+          <rect x="640" y="132" width="210" height="62" rx="10" transform="rotate(-0.8 745 163)" fill="#FFF2EA"/>
+          <rect x="30" y="236" width="250" height="62" rx="10" transform="rotate(-0.6 155 267)" fill="#FFF2EA"/>
+          <rect x="330" y="236" width="240" height="62" rx="10" transform="rotate(0.6 450 267)" fill="#FFF2EA"/>
+          <rect x="640" y="236" width="210" height="62" rx="10" transform="rotate(0.6 745 267)" fill="#FFF2EA"/>
+          <path d="M284 63 L324 63" marker-end="url(#s3dAr)"/>
+          <path d="M155 94 L155 126" marker-end="url(#s3dAr)"/>
+          <path d="M574 63 L634 63" marker-end="url(#s3dAr)"/>
+          <path d="M450 94 L450 126" marker-end="url(#s3dAr)"/>
+          <path d="M745 94 L745 126" marker-end="url(#s3dAr)"/>
+          <path d="M450 198 L450 230" marker-end="url(#s3dAr)"/>
+          <path d="M326 172 L244 232" marker-end="url(#s3dAr)"/>
+          <path d="M640 94 L614 120 L614 214 L636 238" marker-end="url(#s3dAr)"/>
+        </g>
+
+        <text class="s3dL" x="46" y="58">Terraform for a workspace?</text>
+        <text class="s3dS" x="46" y="76">or rules that Scalr reads?</text>
+        <text class="s3dL" x="346" y="58">Other jobs must run first?</text>
+        <text class="s3dS" x="346" y="76" style="fill:#2B1710">build and tests before the plan</text>
+        <text class="s3dL" x="656" y="58">A Scalr token in CI is OK?</text>
+        <text class="s3dS" x="656" y="76">masked + protected variable</text>
+        <text class="s3dL" x="346" y="156">Several workspaces, one repo?</text>
+        <text class="s3dS" x="346" y="174">a monorepo</text>
+
+        <text class="s3dL" x="46" y="154">Not a workspace</text>
+        <text class="s3dS" x="46" y="170">linked as a policy group (s5)</text>
+        <text class="s3dS" x="46" y="186">ironbark/policies</text>
+        <text class="s3dL" x="656" y="154">CLI-driven from CI</text>
+        <text class="s3dS" x="656" y="170">after build and tests</text>
+        <text class="s3dS" x="656" y="186">ironbark/data-app</text>
+        <text class="s3dL" x="46" y="258">VCS-driven, one workspace</text>
+        <text class="s3dS" x="46" y="274">Any Changes is enough</text>
+        <text class="s3dS" x="46" y="290">(no Ironbark repo here)</text>
+        <text class="s3dL" x="346" y="258">VCS-driven</text>
+        <text class="s3dS" x="346" y="274">working dirs + trigger patterns</text>
+        <text class="s3dS" x="346" y="290">ironbark/platform-infra</text>
+        <text class="s3dL" x="656" y="258">VCS-driven</text>
+        <text class="s3dS" x="656" y="274">tests gate the merge instead</text>
+        <text class="s3dS" x="656" y="290">(no Ironbark repo here)</text>
+
+        <text class="s3dA" x="290" y="54">yes</text>
+        <text class="s3dA" x="162" y="114">no</text>
+        <text class="s3dA" x="588" y="54">yes</text>
+        <text class="s3dA" x="457" y="114">no</text>
+        <text class="s3dA" x="752" y="114">yes</text>
+        <text class="s3dA" x="457" y="218">yes</text>
+        <text class="s3dA" x="300" y="216">no</text>
+        <text class="s3dA" x="588" y="112">no</text>
+
+        <text class="s3dN" x="30" y="322">Questions and outcomes constructed for Ironbark; the trade-off behind each is in Part 3.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - four questions sort three repos into three different answers</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Meet the three repositories.</strong> Read each line and say out loud what Scalr would need to do with it, if anything.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · Ironbark's GitLab projects (constructed)</span>ironbark/platform-infra   Terraform only. envs/dev, envs/prod, modules/s3, docs
+                          -&gt; workspaces dev-lake (env dev), prod-lake (env prod)
+ironbark/policies         Rego files and scalr-policy.hcl. No Terraform root module
+ironbark/data-app         Application code, then infra/ with Terraform for reports
+                          -&gt; workspace prod-reporting (env prod). The infra needs
+                             the built artifact, so build and tests must pass first</div>
+      </div>
+      <div class="step">
+        <p><strong>Decide, with one line of reason each.</strong> Walk each repo down the tree. Write the reason as the question that decided it.</p>
+        <div class="prompt-box good"><span class="label">★ Step 2 · Decisions (constructed)</span>ironbark/platform-infra  VCS-driven     Nothing has to run first, and one repo feeds two
+                                         workspaces: working directories plus patterns.
+ironbark/policies        not a workspace It holds rules, not infrastructure. Session 5
+                                         links it to Scalr as a policy group.
+ironbark/data-app        CLI-driven      The plan needs the build and tests first; the team
+                                         accepts one masked, protected Scalr token in CI.</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the workspace VCS settings for platform-infra.</strong> Two workspaces, one repository, one branch. The pattern list for each is its own folder plus the shared module, minus Markdown.</p>
+        <div class="prompt-box good"><span class="label">★ Step 3 · VCS settings for platform-infra (illustrative)</span>workspace         dev-lake                  prod-lake
+environment       dev                       prod
+VCS provider      GitLab (account scope)    GitLab (account scope)
+repository        ironbark/platform-infra   ironbark/platform-infra
+branch            main                      main
+working directory envs/dev                  envs/prod
+trigger strategy  Trigger Patterns          Trigger Patterns
+patterns          envs/dev/                 envs/prod/
+                  modules/s3/               modules/s3/
+                  !*.md                     !*.md
+MR comments       enabled on the GitLab integration</div>
+        <p>Pattern syntax as in Scalr's docs; <code>!*.md</code> is their example, the folder patterns are illustrative. Check them against the VCS page before you use them.</p>
+      </div>
+      <div class="step">
+        <p><strong>Sketch the data-app pipeline.</strong> Keep the CI syntax minimal; stages, <code>rules</code> and <code>needs</code> are taught in <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/courses/b3-first-gitlab-ci-yml.html">Learn GitLab, session b3</a>. The only Scalr-specific parts are the token variable and the backend block from Part 3.</p>
+        <div class="prompt-box good"><span class="label">★ Step 4 · .gitlab-ci.yml for ironbark/data-app (illustrative, not Scalr's example file)</span>stages: [build, test, plan]
+
+build:
+  stage: build
+  script:
+    - make build
+
+test:
+  stage: test
+  script:
+    - make test
+
+plan:
+  stage: plan
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"   # protected branch: the token exists here
+  script:
+    - cd infra
+    - terraform init     # backend "remote", organization "prod", prod-reporting
+    - terraform plan
+# TF_TOKEN_ironbark_scalr_io: a CI/CD variable, masked and protected</div>
+        <p>Notice what the <code>rules</code> line is doing: a protected variable only reaches pipelines on protected branches, so this job runs on <code>main</code>, where the token exists. A plan on a feature branch would need a different arrangement, and that is a real cost of the CLI-driven choice.</p>
+      </div>
+      <div class="step">
+        <p><strong>Read what a reviewer sees on a platform-infra merge request.</strong> MR A from Part 2 changes <code>modules/s3/main.tf</code>, so both lake workspaces run a dry run and comment. The wording below is invented; only the contents (plan, cost, OPA results) come from Scalr's docs.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · Merge request comments (illustrative, your output will differ)</span>Scalr  dev-lake   dry run finished
+       Plan: 0 to add, 1 to change, 0 to destroy
+       Cost estimate: shown
+       OPA policy checks (dev-guardrails): passed
+
+Scalr  prod-lake  dry run finished
+       Plan: 0 to add, 1 to change, 0 to destroy
+       Cost estimate: shown
+       OPA policy checks (prod-guardrails): see session 5</div>
+        <p>No commit status from Scalr appears next to the pipeline; that is not documented for GitLab. The merge request carries two comments, one per workspace, and the apply runs only after the merge.</p>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>Decide per repository, not per company.</strong> The argument "VCS-driven or CLI-driven?" stalls when it is asked once for the whole platform. Asked per repo, it usually answers itself: does anything have to run first, and can this team keep a token? Ironbark ended up with both, and the reason for each fits on one line.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 4</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Sort your own repositories.</strong> List three infrastructure repos you know and walk each down the four questions. Write the deciding question beside each.</li>
+      <li><strong>Write trigger patterns for one monorepo.</strong> For each workspace: working directory, the paths that should start a run, the paths that should not. Note any shared module that would wake more than one workspace.</li>
+      <li><strong>Find every Scalr-style token in your pipelines.</strong> Any remote-run or cloud token in a CI/CD variable: is it masked, protected, both, neither? Bring the names, not the values.</li>
+      <li><strong>Write down who would authorise the GitLab connection.</strong> A named person or a service account, with maintainer on which projects, and what happens to the connection when that person leaves.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 3 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · A merge request in ironbark/platform-infra triggers a dry run in prod-lake. What does Scalr's GitLab documentation say comes back to the merge request?</p>
+      <button class="qopt" type="button">A · A commit status that blocks the merge until the plan passes</button>
+      <button class="qopt" type="button">B · A GitLab "check" with the plan attached</button>
+      <button class="qopt" type="button">C · A comment with the plan, cost and OPA results, if comments are enabled on the integration</button>
+      <button class="qopt" type="button">D · Nothing; reviewers must open the run in Scalr</button>
+      <p class="qwhy">Scalr documents merge request comments for GitLab, with "The cost and OPA results" displayed. A commit status for GitLab is not documented, and "Checks" are GitHub-only.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">2 · Which merge request comment command is not documented for GitLab?</p>
+      <button class="qopt" type="button">A · /scalr plan</button>
+      <button class="qopt" type="button">B · /scalr apply</button>
+      <button class="qopt" type="button">C · Both of the above</button>
+      <button class="qopt" type="button">D · /scalr approve</button>
+      <p class="qwhy"><code>/scalr plan</code> and <code>/scalr apply</code> are supported on GitLab. <code>/scalr approve</code> and <code>/scalr decline</code> are documented for GitHub and Azure DevOps only.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="1">
+      <p class="qtext">3 · ironbark/data-app runs terraform plan from a GitLab CI job against prod-reporting. What does this need that a VCS-driven workspace does not?</p>
+      <button class="qopt" type="button">A · An AWS access key in the CI job</button>
+      <button class="qopt" type="button">B · A Scalr API token available to the CI job, such as a masked, protected TF_TOKEN_ironbark_scalr_io variable</button>
+      <button class="qopt" type="button">C · A second GitLab OAuth application</button>
+      <button class="qopt" type="button">D · A workspace in a separate Scalr account</button>
+      <p class="qwhy">The run still executes in Scalr with the workspace's provider configuration, so no AWS key is needed in CI. What CI does need is a Scalr token; keyless CI to Scalr's API is documented only for GitHub Actions.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: GitLab</span><span class="note">Account-scope Integrations, OAuth scopes, maintainer requirement, self-managed network setting, merge request comments with cost and OPA results; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: VCS Providers</span><span class="note">Working directory, the three trigger strategies, patterns with working directory, dry run on merge request, skip tokens, VCS tasks, Checks GitHub-only; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Workspaces, Runs</span><span class="note">Apply on merge, comment commands and which providers support each; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: CLI</span><span class="note">terraform login, TF_TOKEN variable, remote backend with environment as organization; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Identity and Access Management</span><span class="note">Workload identity providers for keyless CI, GitHub Actions example only; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">GitLab docs: CI/CD variables</span><span class="note">Masked and protected; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Not verified</span><span class="note">Commit or pipeline status to GitLab, exact webhook events, /scalr approve on GitLab, keyless GitLab CI to Scalr, the body of Scalr's example .gitlab-ci.yml</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">VCS-driven or CLI-driven</span><span class="note">Taught as a disagreement with both cases; no verdict</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its repositories, merge requests, settings, pipeline and comments are invented for teaching</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 3 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>The connection</b><span>GitLab OAuth app (api, read_repository, profile; Confidential) becomes a VCS provider at account scope; the authoriser needs maintainer.</span></div>
+      <div class="cheat-item"><b>Trigger strategies</b><span>Any Changes, Trigger Patterns, Directories with trigger prefixes. Patterns combine with a working directory, not with prefixes.</span></div>
+      <div class="cheat-item"><b>On the merge request</b><span>A dry run (plan only) and a comment with plan, cost and OPA results. No documented commit status; Checks are GitHub-only.</span></div>
+      <div class="cheat-item"><b>Skip and comment</b><span>[skip scalr ci] skips a run. /scalr plan and /scalr apply work on GitLab; /scalr approve does not, per the docs.</span></div>
+      <div class="cheat-item"><b>CLI-driven</b><span>backend "remote", hostname ironbark.scalr.io, organization = environment, workspace name; token in TF_TOKEN_ironbark_scalr_io.</span></div>
+      <div class="cheat-item"><b>The trade-off</b><span>VCS-driven: no Scalr token in GitLab. CLI-driven: the pipeline orders the work, and holds a token.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>Every run is now started by something you chose. The next question is the second of the four: with whose credentials? Session 4 replaces stored AWS keys with OIDC, writes the trust policy for prod-lake alone, and shows exactly what one wildcard in the sub condition lets in.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 3 of 6 · learn-gitlab-scalr-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="02-accounts-environments-workspaces.html">← Prev: Scalr's shape: account, environments, workspaces</a> &nbsp;·&nbsp; <a href="04-oidc-replaces-stored-keys.html">Next: OIDC replaces stored keys →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/pac-sample.js?v=1"></script>
+<script src="../assets/pac-live.js?v=2"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>

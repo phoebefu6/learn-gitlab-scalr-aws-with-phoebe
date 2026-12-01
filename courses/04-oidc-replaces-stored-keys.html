@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 4 of 6. Replace stored AWS keys with a short-lived OIDC token per Scalr run, and write a trust policy whose sub condition admits one workspace and nobody else.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="OIDC replaces stored keys - learn gitlab scalr aws with phoebe">
+<meta property="og:description" content="Session 4 of 6. Every Scalr customer shares one token issuer. The sub claim is the only thing standing between your prod role and theirs.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/courses/04-oidc-replaces-stored-keys.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="OIDC replaces stored keys - learn gitlab scalr aws with phoebe">
+<meta name="twitter:description" content="Session 4 of 6. A token per run, a sub pinned to one workspace, no keys in GitLab.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 4 · OIDC replaces stored keys - learn gitlab scalr aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-gitlab-scalr-aws-with-phoebe</a> / Session 4 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Platform as Code: GitLab, Scalr, AWS with Phoebe · Session 4 of 6</div>
+    <h1>OIDC replaces <span class="accent">stored keys</span></h1>
+    <p class="sub">An AWS access key in a CI/CD variable is the most common credential in infrastructure pipelines, and the most quietly dangerous: it never expires, it works from anywhere, and masking it only hides it from logs. Tonight Ironbark's prod workspace stops holding a key at all. Each Scalr run gets a short-lived token, AWS trades it for temporary credentials, and one trust policy decides which runs may ask. The hard part is a single string, the sub claim, because every Scalr customer's tokens come from the same issuer.</p>
+    <div class="chip-row">
+      <span class="chip level">🟠 Stretch</span>
+      <span class="chip audience">Platform and data engineers who read Terraform and .gitlab-ci.yml but have never used a remote-run platform</span>
+      <span class="chip audience">Browser only, no accounts needed</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · A token per run, the sub boundary, keys out</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: a trust policy for prod-lake only</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">The question across all six sessions is: for one merge request, who ran the plan, with whose credentials, which policy could stop it, and who said yes? Tonight is the second part, with whose credentials. In the Constructed Ironbark Freight example, the platform team's GitLab project ironbark/platform-infra still holds an AWS access key for prod account 444455556666 as a masked, protected CI/CD variable, left over from the days before Scalr. Session 3 wired GitLab to Scalr so runs happen in the prod-lake workspace. Now the key goes, and role ironbark-scalr-prod takes its place, assumable only by prod-lake. The Scalr, GitLab and AWS behaviour is real, read from their documentation on 2026-12-01; Ironbark and its names are constructed.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> A valid trust policy for ironbark-scalr-prod that admits the prod-lake workspace and nothing else, tested in the page against four real-shaped tokens, including one from another Scalr customer. You will see exactly which wildcard lets that customer in, the removal order for the old keys, and the two places Scalr's own example will trip you if you copy it as is.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers the AWS provider configuration and the run token</span>
+      <h2>From a stored key to a token per run</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A stored key answers "with whose credentials?" with "whoever holds this string". OIDC answers it with "this run, in this workspace, right now". When a Scalr run needs AWS, it carries a short-lived token signed by Scalr. AWS checks that token against a role's trust policy and, if the conditions hold, hands back temporary credentials for that role. Nothing long-lived is stored on either side.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 304" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A Scalr run in workspace prod-lake carries a short-lived token from issuer https://scalr.io with claims aud ironbark-aws, sub ending workspace:prod-lake and scalr_run_phase. It presents the token to AWS STS AssumeRoleWithWebIdentity. STS checks the IAM OIDC provider scalr.io and the trust policy of role ironbark-scalr-prod, which checks aud and sub. Temporary credentials go back to the run.">
+        <defs>
+          <filter id="s4aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="43" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s4aHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s4aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s4aH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s4aL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s4aS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s4aA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s4aN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s4aA" x="30" y="40">ONE RUN, ONE TOKEN, ONE ROLE · left to right in the order it happens</text>
+
+        <g filter="url(#s4aSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="60" width="170" height="120" rx="10" transform="rotate(-0.8 115 120)" fill="#FFFFFF"/>
+          <rect x="226" y="60" width="210" height="120" rx="10" transform="rotate(0.6 331 120)" fill="#FFF2EA"/>
+          <rect x="466" y="60" width="150" height="120" rx="10" transform="rotate(-0.6 541 120)" fill="#FFFFFF"/>
+          <rect x="646" y="60" width="204" height="120" rx="10" transform="rotate(0.5 748 120)" fill="#6CCFC4"/>
+          <path d="M203 120 L221 120" marker-end="url(#s4aAr)"/>
+          <path d="M439 120 L461 120" marker-end="url(#s4aAr)"/>
+          <path d="M619 120 L641 120" marker-end="url(#s4aAr)"/>
+          <path d="M541 184 L541 226 L115 226 L115 188" marker-end="url(#s4aAr)"/>
+        </g>
+
+        <text class="s4aH" x="44" y="86">Scalr run</text>
+        <text class="s4aS" x="44" y="108">workspace prod-lake</text>
+        <text class="s4aS" x="44" y="126">environment prod</text>
+        <text class="s4aS" x="44" y="144">account ironbark</text>
+        <text class="s4aS" x="44" y="162">phase: plan or apply</text>
+
+        <text class="s4aH" x="240" y="86">Short-lived run token</text>
+        <text class="s4aS" x="240" y="108">iss https://scalr.io</text>
+        <text class="s4aS" x="240" y="126">aud ironbark-aws</text>
+        <text class="s4aS" x="240" y="144">sub ...:workspace:prod-lake</text>
+        <text class="s4aS" x="240" y="162">scalr_run_phase plan | apply</text>
+
+        <text class="s4aH" x="480" y="86">AWS STS</text>
+        <text class="s4aS" x="480" y="108">AssumeRoleWith</text>
+        <text class="s4aS" x="480" y="126">WebIdentity</text>
+        <text class="s4aS" x="480" y="148">trades the token for</text>
+        <text class="s4aS" x="480" y="166">role credentials</text>
+
+        <text class="s4aH" x="660" y="86">OIDC provider scalr.io</text>
+        <text class="s4aL" x="660" y="106">role ironbark-scalr-prod</text>
+        <text class="s4aS" x="660" y="128" style="fill:#2B1710">trust policy checks:</text>
+        <text class="s4aS" x="660" y="146" style="fill:#2B1710">scalr.io:aud equals</text>
+        <text class="s4aS" x="660" y="164" style="fill:#2B1710">scalr.io:sub matches</text>
+
+        <text class="s4aS" x="190" y="248">temporary credentials go back to this run only</text>
+
+        <text class="s4aN" x="30" y="284">Nothing is stored: each run gets a fresh token and fresh credentials. Names are constructed.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the run proves who it is with a token, and the trust policy decides whether that is enough</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>Three ways in, and the apply-only split<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's AWS provider configuration can "authenticate through OIDC, IAM Roles, or access keys". Access keys are the stored-secret option we are leaving behind; OIDC is the one that stores nothing. Whichever you pick, the provider configuration is what injects the credentials into the run, so the Terraform code itself carries no provider credentials at all (session 2).</p>
+        <p>The same page documents a second lever, <strong>Use on apply-only</strong>: "using read-only credentials during plan and write credentials only during apply." For Ironbark that means a merge request's dry run can read the prod account to build its plan but could not change it even if something went wrong. Only the apply run, after the merge and after approval (session 6), holds the write role.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What to set up on each side<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Where</th><th>What</th><th>Source</th></tr>
+          <tr><td>AWS: IAM identity provider</td><td>Provider URL <code>https://scalr.io</code>, "this must be an exact match"</td><td>Scalr AWS page</td></tr>
+          <tr><td>AWS: same provider</td><td>An audience name you choose. Scalr's example is <code>my-awesome-audience</code>; Ironbark uses <code>ironbark-aws</code> (constructed). AWS: "The aud claim must match the Audience value when creating your IAM OIDC identity provider."</td><td>Scalr AWS page; AWS IAM guide</td></tr>
+          <tr><td>AWS: the role</td><td>ironbark-scalr-prod in 444455556666, with a trust policy that checks aud and sub (Part 2 and the build-along)</td><td>constructed</td></tr>
+          <tr><td>Scalr: provider configuration</td><td>Authentication type OIDC, the role ARN, and the same audience. Then, in Scalr's words, "share it with the environments and link it to workspaces."</td><td>Scalr AWS page</td></tr>
+        </table>
+        <p>In Terraform, Scalr's AWS example uses three attribute names for this: <code>credentials_type = "oidc"</code>, <code>role_arn</code> and <code>audience</code>. Step 4 of the build-along writes them out for Ironbark (illustrative).</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>What is inside the run token<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr documents the run's OIDC token on its runs page. "The issuer (iss) is always https://scalr.io", and the claims are: <code>aud</code>, <code>exp</code>, <code>iat</code>, <code>iss</code>, <code>jti</code>, <code>nbf</code>, <code>ref</code>, <code>scalr_account_id</code>, <code>scalr_account_name</code>, <code>scalr_environment_id</code>, <code>scalr_environment_name</code>, <code>scalr_run_id</code>, <code>scalr_run_phase</code>, <code>scalr_tags</code>, <code>scalr_workspace_id</code>, <code>scalr_workspace_name</code> and <code>sub</code>.</p>
+        <p>One claim is worth a second look: "Scalr run phase is plan or apply, so you can grant different permissions to each phase." That is the token-level version of the apply-only split. The two claims every AWS trust policy for Scalr reads are <code>aud</code> and <code>sub</code>; Part 2 is about why <code>sub</code> carries the weight.</p>
+        <p>Roles, trust policies and the general OIDC handshake are taught in <a href="https://phoebefu6.github.io/learn-aws-foundation-with-phoebe/courses/04-roles-trust-and-oidc.html">AWS Foundation, session 4</a>; this page only covers what is specific to Scalr.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>Exact means exact.</strong> Scalr's AWS page tells you to enter the provider URL <code>https://scalr.io</code> and adds, in brackets, "this must be an exact match". A trailing slash or a missing scheme is a different issuer as far as the match is concerned. Type it once, copy it everywhere else.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers the sub claim, condition operators and the shared issuer</span>
+      <h2>The sub claim is the boundary</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A token from https://scalr.io proves only that Scalr issued it. It does not prove that Ironbark's account asked for it: every Scalr customer's runs get tokens from that same issuer. What tells one run from another is the sub claim, a string Scalr assembles from three names. Whatever your trust policy says about that string is the whole of your boundary.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 306" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The issuer https://scalr.io, shared by every Scalr customer, then the sub claim as three segments: account:ironbark, highlighted, environment:prod and workspace:prod-lake. Under each segment, what a wildcard there would admit: account star admits another Scalr customer's workspace with the same names; environment star admits any Ironbark environment with a workspace named prod-lake; workspace star admits every workspace in Ironbark prod.">
+        <defs>
+          <filter id="s4bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="47" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s4bHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s4bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s4bH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s4bC { font: 600 12px Inter, sans-serif; fill: #2B1710; text-anchor: middle; }
+          .s4bS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s4bA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s4bN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s4bA" x="30" y="50">ISSUER, SHARED</text>
+        <text class="s4bA" x="230" y="50">THE SUB CLAIM · names, not IDs</text>
+        <text class="s4bA" x="30" y="160">A WILDCARD HERE ADMITS</text>
+
+        <g filter="url(#s4bSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="66" width="170" height="56" rx="9" transform="rotate(-0.8 115 94)" fill="url(#s4bHc)"/>
+          <rect x="230" y="66" width="190" height="56" rx="9" transform="rotate(0.6 325 94)" fill="#6CCFC4"/>
+          <rect x="440" y="66" width="190" height="56" rx="9" transform="rotate(-0.5 535 94)" fill="#FFF2EA"/>
+          <rect x="650" y="66" width="200" height="56" rx="9" transform="rotate(0.5 750 94)" fill="#FFF2EA"/>
+          <path d="M325 126 L325 172" marker-end="url(#s4bAr)"/>
+          <path d="M535 126 L535 172" marker-end="url(#s4bAr)"/>
+          <path d="M750 126 L750 172" marker-end="url(#s4bAr)"/>
+          <rect x="230" y="178" width="190" height="80" rx="9" transform="rotate(-0.6 325 218)" fill="#FEF2F2" stroke="#FCA5A5"/>
+          <rect x="440" y="178" width="190" height="80" rx="9" transform="rotate(0.5 535 218)" fill="#FFFFFF"/>
+          <rect x="650" y="178" width="200" height="80" rx="9" transform="rotate(-0.5 750 218)" fill="#FFFFFF"/>
+        </g>
+
+        <rect x="40" y="82" width="150" height="26" rx="5" fill="#FFFFFF"/>
+        <text class="s4bC" x="115" y="100">iss https://scalr.io</text>
+        <text class="s4bC" x="325" y="99">account:ironbark</text>
+        <text class="s4bC" x="535" y="99">environment:prod</text>
+        <text class="s4bC" x="750" y="99">workspace:prod-lake</text>
+
+        <text class="s4bS" x="30" y="190">every Scalr customer's</text>
+        <text class="s4bS" x="30" y="206">runs get tokens from</text>
+        <text class="s4bS" x="30" y="222">this same issuer</text>
+
+        <text class="s4bH" x="244" y="200">account:* admits</text>
+        <text class="s4bS" x="244" y="220">another Scalr customer's</text>
+        <text class="s4bS" x="244" y="236">workspace with the same</text>
+        <text class="s4bS" x="244" y="252">env and workspace names</text>
+
+        <text class="s4bH" x="454" y="200">environment:* admits</text>
+        <text class="s4bS" x="454" y="220">every Ironbark environment</text>
+        <text class="s4bS" x="454" y="236">with a workspace named</text>
+        <text class="s4bS" x="454" y="252">prod-lake, future ones too</text>
+
+        <text class="s4bH" x="664" y="200">workspace:* admits</text>
+        <text class="s4bS" x="664" y="220">every workspace in Ironbark</text>
+        <text class="s4bS" x="664" y="236">prod: prod-lake and</text>
+        <text class="s4bS" x="664" y="252">prod-reporting</text>
+
+        <text class="s4bN" x="30" y="288">The issuer cannot tell Ironbark from anyone else, so the account segment is the first thing to pin.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - each segment you leave open widens the door; an open account segment opens it to strangers</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The sub format and the two condition keys<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's runs page: "The sub claim always uses the format" <code>account:&lt;account-name&gt;:environment:&lt;environment-name&gt;:workspace:&lt;workspace-name&gt;</code>. Note the word <strong>name</strong>: the sub carries names, not IDs. For Ironbark's prod workspace it is <code>account:ironbark:environment:prod:workspace:prod-lake</code>.</p>
+        <p>In the trust policy, the condition keys take the provider URL as a prefix, as AWS describes: "use the fully qualified URL of the OIDC IdP with the aud context key". For Scalr that gives <code>scalr.io:aud</code> and <code>scalr.io:sub</code>. Scalr's example checks the first with <code>StringEquals</code> and the second with <code>StringLike</code>, and notes "Wildcards * are supported."</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>StringEquals or StringLike<span class="mini">1 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>From AWS's condition operator reference:</p>
+        <table class="clean">
+          <tr><th>Operator</th><th>AWS's definition</th><th>Use it when</th></tr>
+          <tr><td>StringEquals</td><td>"Exact matching, case sensitive"</td><td>You mean one workspace. Nothing else can match.</td></tr>
+          <tr><td>StringLike</td><td>"Case-sensitive matching. The values can include multi-character match wildcards (*)"</td><td>You genuinely mean a family, such as every workspace in one environment, and you have checked what else the family includes.</td></tr>
+        </table>
+        <p>Scalr's own example reaches for StringLike because it grants a role to whole environments. For a production write role that one workspace should hold, StringEquals says what you mean. Policy grammar itself is taught in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b2-iam-policies-as-code.html">Learn AWS, session b2</a>.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Why the audience is not the boundary<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>It is tempting to treat <code>ironbark-aws</code> as Ironbark's secret handshake. Two documented facts argue against leaning on it. First, the audience is a name you choose and type in two places; it is configuration, not a secret. Second, Scalr's runs page says the generic run token's <code>aud</code> defaults to the account name and can be overridden by the run with the shell variable <code>SCALR_OIDC_AUD</code>.</p>
+        <p><strong>Our inference from the docs, not a statement from Scalr:</strong> a value a run can set for itself is not a wall between one workspace and another. The sub is different: Scalr says it "always uses the format" built from the account, environment and workspace names, so a run in dev-lake cannot present a prod-lake sub. Check the audience, and pin the sub. (Scalr's AWS page uses a chosen audience and does not say how it relates to the generic token's default; that relationship was not verified.)</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Copying from the docs: two defects, one AWS guard<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's AWS page, read 2026-12-01, has two defects worth knowing before you paste from it:</p>
+        <ul>
+          <li><strong>The sub snippet has a typo.</strong> It ends <code>...:workspace:&lt;workspace-names-prefix&gt;-prefix&gt;</code>. The trailing <code>-prefix&gt;</code> is a duplicate; the runs page gives the clean format.</li>
+          <li><strong>The trust policy example is not valid JSON.</strong> Its StringLike list ends with a comma after the second sub value (<code>"account:mycorp:environment:qa-*:workspace:*",</code> then the closing bracket). JSON does not allow a trailing comma; remove it before you use the example anywhere.</li>
+        </ul>
+        <p>AWS adds a guard of its own. Its IAM guide lists OIDC providers whose issuer is shared by many customers, and Scalr (<code>https://scalr.io</code>) is on that list with the key <code>scalr.io:sub</code>: a trust policy that does not evaluate it fails, and "the role creation or update will fail with a MalformedPolicyDocument error." That guard makes sure you check the sub; it does not check that you checked it well. AWS states that it rejects a GitHub sub that is solely a wildcard; whether it rejects a bare <code>*</code> sub for Scalr was not verified, so do not rely on it.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>AWS has already written this warning, for GitHub.</strong> In its guide to OIDC roles, AWS warns that with a loose subject condition, "GitHub Actions from organizations or repositories outside of your control are able to assume roles". That sentence is about GitHub's issuer. Applying it to Scalr is our generalisation, but the mechanism is the same: one issuer, many customers, and a sub condition as the only thing telling them apart.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers removing stored AWS keys from GitLab</span>
+      <h2>Taking the keys out of GitLab</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Once runs assume a role by OIDC, the old key in GitLab has no job left except being a risk. Masking and protecting it felt like security, and they are useful, but they narrow who sees the key; they do not make it stop existing. The goal tonight is a GitLab project with no AWS credentials in it at all.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Before: GitLab CI/CD variables AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, masked and protected, a long-lived IAM user key, used against AWS prod. Masked hides from job logs, protected limits to protected branches and tags, neither removes the key. After: GitLab holds no AWS variables, the Scalr provider configuration with type OIDC and role ironbark-scalr-prod reaches AWS prod.">
+        <defs>
+          <filter id="s4cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="53" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s4cHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s4cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s4cH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s4cL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s4cS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s4cA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s4cN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s4cH" x="30" y="32">Before: a stored key in GitLab</text>
+        <text class="s4cH" x="450" y="32">After: nothing in GitLab</text>
+
+        <g filter="url(#s4cSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="44" width="400" height="226" rx="12" transform="rotate(-0.3 230 157)" fill="#FEF2F2" stroke="#FCA5A5"/>
+          <rect x="450" y="44" width="400" height="226" rx="12" transform="rotate(0.3 650 157)" fill="#FFF2EA"/>
+          <rect x="48" y="70" width="230" height="122" rx="9" transform="rotate(-0.8 163 131)" fill="#FFFFFF"/>
+          <rect x="320" y="104" width="96" height="58" rx="8" transform="rotate(1.2 368 133)" fill="url(#s4cHc)"/>
+          <path d="M281 133 L315 133" marker-end="url(#s4cAr)"/>
+          <rect x="466" y="78" width="110" height="110" rx="9" transform="rotate(-1 521 133)" fill="#FFFFFF"/>
+          <rect x="604" y="70" width="136" height="126" rx="9" transform="rotate(0.8 672 133)" fill="#6CCFC4"/>
+          <rect x="764" y="104" width="74" height="58" rx="8" transform="rotate(-1.2 801 133)" fill="url(#s4cHc)"/>
+          <path d="M579 133 L599 133" marker-end="url(#s4cAr)"/>
+          <path d="M743 133 L759 133" marker-end="url(#s4cAr)"/>
+        </g>
+
+        <text class="s4cH" x="62" y="94">GitLab CI/CD variables</text>
+        <text class="s4cS" x="62" y="116">AWS_ACCESS_KEY_ID</text>
+        <text class="s4cS" x="62" y="134">AWS_SECRET_ACCESS_KEY</text>
+        <text class="s4cS" x="62" y="158">masked + protected</text>
+        <text class="s4cS" x="62" y="176">a long-lived IAM user key</text>
+        <rect x="328" y="120" width="80" height="26" rx="5" fill="#FFFFFF"/>
+        <text class="s4cL" x="336" y="138">AWS prod</text>
+        <text class="s4cS" x="48" y="216">masked: hidden from job logs, not removed</text>
+        <text class="s4cS" x="48" y="234">protected: only protected branches and tags</text>
+        <text class="s4cS" x="48" y="252">neither one makes the key stop existing</text>
+
+        <text class="s4cH" x="480" y="102">GitLab</text>
+        <text class="s4cS" x="480" y="124">no AWS</text>
+        <text class="s4cS" x="480" y="142">variables</text>
+        <text class="s4cH" x="618" y="94">Scalr provider</text>
+        <text class="s4cH" x="618" y="110">configuration</text>
+        <text class="s4cS" x="618" y="134" style="fill:#2B1710">type: OIDC</text>
+        <text class="s4cS" x="618" y="152" style="fill:#2B1710">role ironbark-</text>
+        <text class="s4cS" x="618" y="170" style="fill:#2B1710">scalr-prod</text>
+        <rect x="770" y="120" width="62" height="26" rx="5" fill="#FFFFFF"/>
+        <text class="s4cL" x="773" y="138">AWS prod</text>
+        <text class="s4cS" x="466" y="216">a fresh token per run, nothing to leak</text>
+        <text class="s4cS" x="466" y="234">nothing long-lived to mask or protect</text>
+        <text class="s4cS" x="466" y="252">IAM user key deactivated, then deleted</text>
+
+        <text class="s4cN" x="30" y="296">Masking and protecting reduce who sees a key. Removing it is the only setting that removes the risk.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the after panel has no secret in GitLab at all; the credential lives in Scalr and lasts one run</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What masked and protected do, and do not do<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>GitLab's variable docs are precise. A masked variable is set to "prevent its value from appearing in job logs". A protected variable is "available only to pipelines that run on protected branches or protected tags". Both are worth switching on for any secret you must keep. Neither changes what the key can do once someone has it: an admin key copied out of a protected pipeline still works from a laptop on the other side of the world.</p>
+        <p>Variables, masking and protection are taught in full in <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/courses/b4-variables-artifacts-cache.html">Learn GitLab, session b4</a>. Here the only question is whether the variable needs to exist, and for AWS, once Scalr runs by OIDC, it does not.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The removal order<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Order matters: if you delete the key first, the next run has no credentials at all. Build the new path, prove it works, then cut the old one.</p>
+        <div class="prompt-box good"><span class="label">★ Ironbark's key removal checklist (illustrative)</span>1  Create the IAM OIDC provider for https://scalr.io, audience ironbark-aws
+2  Create role ironbark-scalr-prod with a trust policy pinned to prod-lake
+3  Create the AWS provider configuration in Scalr: OIDC, role ARN, audience
+4  Share it with the prod environment and link it to workspace prod-lake
+5  Run a plan in prod-lake and confirm it authenticates by OIDC
+6  Delete AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY from ironbark/platform-infra
+7  Deactivate the IAM user's access key; delete it once nothing has broken</div>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>What still needs a secret<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Removing the AWS key does not make every pipeline secret-free. If a team chose CLI-driven runs in session 3, the GitLab CI job that starts them authenticates to Scalr itself, with a Scalr API token such as <code>TF_TOKEN_&lt;account&gt;_scalr_io</code>. That token now becomes the thing to mask, protect and scope narrowly.</p>
+        <p>Scalr documents keyless sign-in to its API from CI through workload identity providers, but the only documented example is GitHub Actions. Keyless GitLab CI sign-in to the Scalr API was not verified. A VCS-driven workspace avoids the question: GitLab sends the webhook, and Scalr starts the run without a token in any pipeline.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The credential arrives with the run.</strong> Scalr describes provider configurations as "stored centrally at the Scalr account scope, shared with environments and/or workspaces, and automatically passed into the runs." With OIDC, what is stored centrally is the role ARN and the audience, not a secret. The phrase "automatically passed into the runs" is the reason the GitLab variable has nothing left to do.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Write the trust policy for prod-lake only</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">Role ironbark-scalr-prod can change Ironbark's production account, 444455556666 (Constructed Ironbark Freight example). Four run tokens could knock on its door: Ironbark's dev-lake, prod-lake and prod-reporting, and a prod-lake workspace in a completely different Scalr account, quokka-labs (also constructed). You will write the trust policy, then test five versions of the sub condition against all four and see which ones get in.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 318" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Four run tokens on the left: Ironbark dev-lake, Ironbark prod-lake, Ironbark prod-reporting, and another Scalr customer whose sub is account:quokka-labs:environment:prod:workspace:prod-lake. Each has an arrow to role ironbark-scalr-prod in account 444455556666 on the right. The trust policy decides which arrows succeed; the goal is exactly one, prod-lake.">
+        <defs>
+          <filter id="s4dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="59" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s4dHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s4dAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s4dH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s4dL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s4dS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s4dA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s4dN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s4dA" x="30" y="40">FOUR RUN TOKENS, ONE ISSUER (constructed)</text>
+        <text class="s4dA" x="640" y="100">ONE ROLE</text>
+
+        <g filter="url(#s4dSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="56" width="470" height="48" rx="9" transform="rotate(-0.4 265 80)" fill="#FFFFFF"/>
+          <rect x="30" y="112" width="470" height="48" rx="9" transform="rotate(0.4 265 136)" fill="#FFF2EA"/>
+          <rect x="30" y="168" width="470" height="48" rx="9" transform="rotate(-0.3 265 192)" fill="#FFFFFF"/>
+          <rect x="30" y="224" width="470" height="48" rx="9" transform="rotate(0.3 265 248)" fill="#FEF2F2" stroke="#FCA5A5"/>
+          <rect x="640" y="112" width="210" height="112" rx="10" transform="rotate(0.8 745 168)" fill="#6CCFC4"/>
+          <path d="M504 80 L634 142" marker-end="url(#s4dAr)"/>
+          <path d="M504 136 L634 158" marker-end="url(#s4dAr)"/>
+          <path d="M504 192 L634 176" marker-end="url(#s4dAr)"/>
+          <path d="M504 248 L634 194" marker-end="url(#s4dAr)"/>
+        </g>
+
+        <text class="s4dL" x="44" y="76">Ironbark dev-lake</text>
+        <text class="s4dS" x="44" y="94">account:ironbark:environment:dev:workspace:dev-lake</text>
+        <text class="s4dL" x="44" y="132">Ironbark prod-lake · the one that should get in</text>
+        <text class="s4dS" x="44" y="150">account:ironbark:environment:prod:workspace:prod-lake</text>
+        <text class="s4dL" x="44" y="188">Ironbark prod-reporting</text>
+        <text class="s4dS" x="44" y="206">account:ironbark:environment:prod:workspace:prod-reporting</text>
+        <text class="s4dL" x="44" y="244">Another Scalr customer</text>
+        <text class="s4dS" x="44" y="262">account:quokka-labs:environment:prod:workspace:prod-lake</text>
+
+        <text class="s4dH" x="656" y="140">role ironbark-scalr-prod</text>
+        <text class="s4dS" x="656" y="160" style="fill:#2B1710">account 444455556666</text>
+        <text class="s4dS" x="656" y="184" style="fill:#2B1710">trust policy: which of</text>
+        <text class="s4dS" x="656" y="202" style="fill:#2B1710">these four may enter?</text>
+
+        <text class="s4dN" x="30" y="300">All four tokens are signed by https://scalr.io. The goal for this role: exactly one arrow succeeds.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - four tokens, one door; the sub condition is the only thing that tells them apart</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Declare the identity provider.</strong> In the prod account, AWS needs to know about Scalr as an issuer before any role can trust it. The URL must be exactly <code>https://scalr.io</code>; the audience is the name Ironbark chose.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · IAM OIDC identity provider in 444455556666 (illustrative)</span>Provider type    OpenID Connect
+Provider URL     https://scalr.io
+Audience         ironbark-aws
+Resulting ARN    arn:aws:iam::444455556666:oidc-provider/scalr.io</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the trust policy.</strong> Pin both claims with StringEquals: the audience Ironbark chose, and the one sub that should get in. This is valid JSON; there is no trailing comma to trip on.</p>
+        <div class="prompt-box good"><span class="label">★ Step 2 · Trust policy for role ironbark-scalr-prod (constructed)</span>{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::444455556666:oidc-provider/scalr.io"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "scalr.io:aud": "ironbark-aws",
+          "scalr.io:sub": "account:ironbark:environment:prod:workspace:prod-lake"
+        }
+      }
+    }
+  ]
+}</div>
+      </div>
+      <div class="step">
+        <p><strong>Test the sub condition against all four tokens.</strong> The tester below runs the condition operator and value you give it against the four tokens in the figure. Press each "Try" button in turn and read the count before you read the list. You can also type your own value.</p>
+      </div>
+    </div>
+
+    <div class="pac-bench" data-mode="sub"></div>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Read the five results.</strong> This is what the tester prints for each preset:</p>
+        <table class="clean">
+          <tr><th>Try</th><th>Condition on scalr.io:sub</th><th>Tester prints</th><th>Who gets in</th></tr>
+          <tr><td>1</td><td>StringEquals <code>account:ironbark:environment:prod:workspace:prod-lake</code></td><td>1 of 4 tokens admitted</td><td>prod-lake only. This is the policy you wrote in step 2.</td></tr>
+          <tr><td>2</td><td>StringLike <code>account:ironbark:environment:prod:workspace:*</code></td><td>2 of 4 tokens admitted</td><td>prod-lake and prod-reporting. Reporting now holds the lake's write role.</td></tr>
+          <tr><td>3</td><td>StringLike <code>account:ironbark:environment:*:workspace:prod-lake</code></td><td>1 of 4 tokens admitted</td><td>prod-lake today. But any future Ironbark environment with a workspace named prod-lake would match too.</td></tr>
+          <tr><td>4</td><td>StringLike <code>account:*:environment:prod:workspace:prod-lake</code></td><td>2 of 4 tokens admitted</td><td>prod-lake and Another Scalr customer. The tester adds: "A workspace in someone else's Scalr account can assume this role."</td></tr>
+          <tr><td>5</td><td>StringLike <code>*</code></td><td>4 of 4 tokens admitted</td><td>Everyone, including the stranger.</td></tr>
+        </table>
+        <p>Try 3 is the subtle one. Today it gives the same answer as Try 1, so a test run would pass. The difference only shows up later, when someone creates a <code>staging</code> environment and, sensibly, names its workspace prod-lake to mirror production. A count that is right today is not the same as a condition that says what you mean. Try 4 is the one the shared issuer makes dangerous: the environment and workspace names are ordinary words, and nothing stops another company choosing them.</p>
+      </div>
+      <div class="step">
+        <p><strong>Point the provider configuration at the role.</strong> In Scalr, the AWS provider configuration names the role and the same audience. The three attribute names come from Scalr's AWS example; the surrounding block shape is illustrative.</p>
+        <div class="prompt-box good"><span class="label">★ Step 4 · Scalr AWS provider configuration for prod (illustrative)</span>resource "scalr_provider_configuration" "aws_prod" {
+  name = "aws-prod"
+  aws {
+    credentials_type = "oidc"
+    role_arn         = "arn:aws:iam::444455556666:role/ironbark-scalr-prod"
+    audience         = "ironbark-aws"
+  }
+}
+
+# then: share with the prod environment, link to workspace prod-lake</div>
+      </div>
+      <div class="step">
+        <p><strong>Delete the stored keys.</strong> Only after a prod-lake plan has authenticated by OIDC: remove the two AWS variables from ironbark/platform-infra, then deactivate and delete the IAM user's key.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · What ironbark/platform-infra holds afterwards (constructed)</span>CI/CD variables with AWS credentials     none
+IAM user access key for the old pipeline  deactivated, then deleted
+Role ironbark-scalr-prod trusts           account:ironbark:environment:prod:workspace:prod-lake
+Provider configuration linked to          prod-lake</div>
+      </div>
+      <div class="step">
+        <p><strong>See it break on the bench.</strong> Session 6's bench has a button labelled "Wildcard the prod role's OIDC subject". It loosens the prod role's sub to a wildcard across environments and workspaces, and dev-lake can then assume ironbark-scalr-prod. It is the same mistake as Try 2 and Try 3 combined, seen from the credential check of the whole gate.</p>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>Write the sub you mean, then ask what else matches it.</strong> For every wildcard in a trust policy, name one token that it admits and you did not intend. If you cannot think of one, check the account segment first: on a shared issuer, the strangers are the ones you will not think of.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 5</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Bring back the key from session 1's homework.</strong> Write down where it lives, whether it is masked and protected, and what role or user it belongs to. That is the key this session's removal order would retire.</li>
+      <li><strong>Write the sub for one real workspace.</strong> Use the format account, environment, workspace, with names. If your platform is not Scalr, write the equivalent subject for your CI's issuer.</li>
+      <li><strong>Find one wildcard trust condition.</strong> In any role you can read, find a StringLike on a subject claim. Name one token it admits that nobody intended.</li>
+      <li><strong>Plan the apply-only split.</strong> For one production workspace, sketch a read-only plan role and a write apply role. Which permissions move from one to the other?</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 4 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · In the trust policy for a Scalr role, which claim has to be pinned to keep other Scalr customers out, and why?</p>
+      <button class="qopt" type="button">A · The issuer, because each Scalr customer gets its own issuer URL</button>
+      <button class="qopt" type="button">B · The audience, because a run can never change it</button>
+      <button class="qopt" type="button">C · The sub, because the issuer https://scalr.io is shared by every Scalr customer and the sub names the account, environment and workspace</button>
+      <button class="qopt" type="button">D · scalr_run_phase, because only apply runs can write</button>
+      <p class="qwhy">Every Scalr customer's tokens come from https://scalr.io. The sub is built from names Scalr fills in, so it is what tells Ironbark's prod-lake from anyone else's; AWS even requires Scalr trust policies to evaluate scalr.io:sub.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">2 · Ironbark's AWS secret key is a masked CI/CD variable in GitLab. What does masking do?</p>
+      <button class="qopt" type="button">A · It hides the value from job logs; the key still exists and still works wherever it is used</button>
+      <button class="qopt" type="button">B · It encrypts the key so it cannot be used outside GitLab</button>
+      <button class="qopt" type="button">C · It limits the key to protected branches and tags</button>
+      <button class="qopt" type="button">D · It rotates the key after every pipeline</button>
+      <p class="qwhy">GitLab: masking is to "prevent its value from appearing in job logs". Limiting to protected branches and tags is what protected does. Neither removes the key; OIDC does.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">3 · A trust policy uses StringLike with <code>account:*:environment:prod:workspace:prod-lake</code>. What does it admit?</p>
+      <button class="qopt" type="button">A · Only Ironbark's prod-lake, because the environment and workspace are fixed</button>
+      <button class="qopt" type="button">B · Every workspace in Ironbark's prod environment</button>
+      <button class="qopt" type="button">C · Nothing: AWS rejects any wildcard in a sub condition</button>
+      <button class="qopt" type="button">D · Ironbark's prod-lake and any other Scalr customer's workspace named prod-lake in an environment named prod</button>
+      <p class="qwhy">The account segment is the one that separates Scalr customers. The tester shows 2 of 4 tokens admitted for this value, one of them "Another Scalr customer".</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: AWS provider configuration</span><span class="note">Auth types, Use on apply-only, IdP URL exact match, chosen audience, sub format, condition keys, Terraform attributes; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Workspaces, Runs (OIDC connect)</span><span class="note">Issuer always https://scalr.io, run token claims incl. scalr_run_phase, the clean sub format; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Provider Configurations</span><span class="note">Stored at account scope, shared down, passed into runs; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS IAM User Guide: OIDC provider, role for OIDC, condition operators</span><span class="note">aud must match the audience, condition key prefix, StringEquals vs StringLike, the GitHub wildcard warning; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS IAM User Guide: secure-by-default shared providers</span><span class="note">Scalr listed; trust policies must evaluate scalr.io:sub or fail with MalformedPolicyDocument; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">GitLab docs: CI/CD variables</span><span class="note">What masked and protected mean; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Audience is not a boundary; wildcard risk applied to Scalr</span><span class="note">Our inferences from the documented facts, labelled on the page</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Bare * sub for Scalr; keyless GitLab CI to the Scalr API</span><span class="note">Not verified; stated as such</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its roles, audience, workspaces and the quokka-labs account are invented for teaching</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 4 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>The exchange</b><span>Scalr run token, then STS AssumeRoleWithWebIdentity, then temporary credentials for one role.</span></div>
+      <div class="cheat-item"><b>AWS side</b><span>IdP URL https://scalr.io, exact match; an audience you choose; a role whose trust policy checks aud and sub.</span></div>
+      <div class="cheat-item"><b>Sub format</b><span>account:&lt;name&gt;:environment:&lt;name&gt;:workspace:&lt;name&gt;, names not IDs.</span></div>
+      <div class="cheat-item"><b>The boundary</b><span>The issuer is shared by every Scalr customer. Pin the sub; never wildcard the account segment.</span></div>
+      <div class="cheat-item"><b>Masked and protected</b><span>Masked hides from job logs; protected limits to protected branches and tags. Neither removes the key.</span></div>
+      <div class="cheat-item"><b>Removal order</b><span>Build IdP, role and provider configuration, prove a plan, then delete the GitLab variables and the IAM key.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>Credentials now answer to one workspace. Session 5 adds the rule that can stop a plan before it reaches AWS: OPA policies in Scalr, read from ironbark/policies, with hard-mandatory, soft-mandatory and advisory levels, and three Rego rules whose verdicts you predict before you see them.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 4 of 6 · learn-gitlab-scalr-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="03-wiring-gitlab-to-scalr.html">← Prev: Wiring GitLab to Scalr</a> &nbsp;·&nbsp; <a href="05-policy-checks-stop-a-bad-plan.html">Next: Policy checks stop a bad plan →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/pac-sample.js?v=1"></script>
+<script src="../assets/pac-live.js?v=2"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>

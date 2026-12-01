@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 6 of 6. Run approvals, promotion from dev to prod, drift detection, and a policy gate bench that runs five real-shaped Terraform plans through Ironbark's policy groups.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Approvals, drift and the policy gate bench - learn gitlab scalr aws with phoebe">
+<meta property="og:description" content="Session 6 of 6. Who says yes, what happens when reality drifts from code, and a bench that computes each run's outcome from the plan JSON.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/courses/06-approvals-drift-and-the-policy-gate-bench.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Approvals, drift and the policy gate bench - learn gitlab scalr aws with phoebe">
+<meta name="twitter:description" content="Session 6 of 6. Approvals, drift, and a policy gate you can break.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 6 · Approvals, drift and the policy gate bench - learn gitlab scalr aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-gitlab-scalr-aws-with-phoebe</a> / Session 6 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Platform as Code: GitLab, Scalr, AWS with Phoebe · Session 6 of 6</div>
+    <h1>Approvals, drift and the <span class="accent">policy gate bench</span></h1>
+    <p class="sub">Five sessions built the stops on Ironbark's deploy path. Tonight we finish the last two, the named person who says yes and the check that runs after the apply, then put the whole path on a bench: five plans in Terraform's real JSON shape, run through Ironbark's two policy groups by an engine that computes each outcome in your browser. Then we break it twice, the way real teams do, with the best intentions.</p>
+    <div class="chip-row">
+      <span class="chip level">🔴 Capstone</span>
+      <span class="chip audience">Platform and data engineers who own the path a change takes into AWS</span>
+      <span class="chip audience">Browser only, no accounts needed</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Approvals, drift, how the bench decides</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: five plans, then break the gate</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">The question has been the same for five sessions: for one merge request, who ran the plan, with whose credentials, which policy could stop it, and who said yes? Sessions 2 to 5 answered the first three for the Constructed Ironbark Freight example: a run in a Scalr workspace, an OIDC role pinned to that workspace, a policy group linked to the environment. Tonight answers the fourth, adds the check that keeps the answers true after the apply, and then tests all four at once. The plans, workspaces and roles are invented; the Scalr behaviour was read from its documentation on 2026-12-01.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Ironbark's gate scorecard, computed rather than claimed: five plans, the outcome each one gets, who must act, and what happens to all five when someone downgrades every policy to advisory or widens one trust policy. Every number in the steps is one the bench prints.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers run approvals and auto-apply</span>
+      <h2>Who says yes, and when nobody has to</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">After the policy check, a run that is still alive goes one of two ways. If the workspace has auto-apply on, it applies. If auto-apply is off, it stops at the apply approval and waits for a person. Production paths are designed so that the second way is the only way, and so that the person is named on the run.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A decision tree after the policy check. If a hard-mandatory policy failed, the run is errored and the author fixes the code. If a soft-mandatory policy failed, the run waits in policy override for someone holding the override permission. If every policy passed or only advisory ones failed, auto-apply decides: on means the run applies, off means it waits for a person holding runs:apply, which is highlighted.">
+        <defs>
+          <filter id="s6aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="13" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="s6aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s6aH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s6aL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s6aS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s6aA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s6aN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s6aA" x="30" y="24">AFTER THE POLICY CHECK</text>
+
+        <g filter="url(#s6aSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="140" width="200" height="60" rx="10" transform="rotate(-0.5 130 170)" fill="#FFF2EA"/>
+          <rect x="300" y="40" width="220" height="48" rx="10" transform="rotate(0.4 410 64)" fill="#FFFFFF"/>
+          <rect x="300" y="146" width="220" height="48" rx="10" transform="rotate(-0.4 410 170)" fill="#FFFFFF"/>
+          <rect x="300" y="252" width="220" height="48" rx="10" transform="rotate(0.3 410 276)" fill="#FFFFFF"/>
+          <rect x="590" y="40" width="260" height="48" rx="10" transform="rotate(-0.3 720 64)" fill="#FEF2F2" stroke="#FCA5A5"/>
+          <rect x="590" y="146" width="260" height="48" rx="10" transform="rotate(0.3 720 170)" fill="#FFF2EA"/>
+          <rect x="590" y="222" width="260" height="44" rx="10" transform="rotate(-0.3 720 244)" fill="#FFF2EA"/>
+          <rect x="590" y="278" width="260" height="44" rx="10" transform="rotate(0.3 720 300)" fill="#6CCFC4"/>
+          <path d="M234 160 L296 70" marker-end="url(#s6aAr)"/>
+          <path d="M234 170 L296 170" marker-end="url(#s6aAr)"/>
+          <path d="M234 180 L296 270" marker-end="url(#s6aAr)"/>
+          <path d="M524 64 L586 64" marker-end="url(#s6aAr)"/>
+          <path d="M524 170 L586 170" marker-end="url(#s6aAr)"/>
+          <path d="M524 270 L586 248" marker-end="url(#s6aAr)"/>
+          <path d="M524 282 L586 298" marker-end="url(#s6aAr)"/>
+        </g>
+
+        <text class="s6aH" x="46" y="166">Policy results</text>
+        <text class="s6aS" x="46" y="184">one per policy in the group</text>
+
+        <text class="s6aL" x="316" y="62">A hard-mandatory failed</text>
+        <text class="s6aS" x="316" y="78">any one is enough</text>
+        <text class="s6aL" x="316" y="168">A soft-mandatory failed</text>
+        <text class="s6aS" x="316" y="184">and no hard-mandatory did</text>
+        <text class="s6aL" x="316" y="274">All pass, or advisory only</text>
+        <text class="s6aS" x="316" y="290">warnings are printed</text>
+
+        <text class="s6aL" x="606" y="62">errored</text>
+        <text class="s6aS" x="606" y="78">no override: the author fixes the code</text>
+        <text class="s6aL" x="606" y="168">policy_override</text>
+        <text class="s6aS" x="606" y="184">policy-checks:override approves or denies</text>
+        <text class="s6aL" x="606" y="241">auto-apply on: applies</text>
+        <text class="s6aS" x="606" y="257">nobody is asked</text>
+        <text class="s6aL" x="606" y="297">auto-apply off: apply approval</text>
+        <text class="s6aS" x="606" y="313" style="fill:#2B1710">waits for someone with runs:apply</text>
+
+        <text class="s6aN" x="30" y="344">Status names are from Scalr's run API. Ironbark keeps auto-apply off in prod and on in dev (constructed).</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - a person is asked only at two places: an override for a soft-mandatory failure, and the apply approval when auto-apply is off</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>The apply approval and who can give it<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's run documentation describes an Apply Approval stage when auto-apply is off: "Users with <code>runs:apply</code> will be able to approve this stage." Runs waiting there can also be discarded: "Users with the <code>runs:cancel</code> permission can discard runs waiting on approval." The same approval can be given from Slack or Microsoft Teams where those integrations are set up.</p>
+        <p>The permission is the design decision. Ironbark (constructed) gives <code>runs:apply</code> on the prod environment to two platform leads, and on dev to the whole data team. Scalr's access policies bind a role to a user, team or service account at account, environment or workspace scope, so the answer to "who said yes" can be narrower in prod than in dev without any extra tool.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Auto-apply, and making sure prod never has it<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's auto-apply page says the run "will automatically go from the plan to the apply (unless policy checks are enabled)": a failing hard- or soft-mandatory policy still stops it. Everything else goes straight through. That is right for dev, where speed is the point and the data is constructed test rows.</p>
+        <p>For prod, a setting someone can switch on is a weak control. Scalr's examples include a pre-plan policy that refuses the run when the workspace has auto-apply on:</p>
+        <div class="prompt-box good"><span class="label">★ Pre-plan rule, from Scalr's examples (prevent auto-apply)</span>package terraform
+import input.tfrun as tfrun
+
+deny contains "auto-apply is not allowed" if {
+    tfrun.workspace.auto_apply == true
+}</div>
+        <p>Linked to the prod environment as hard-mandatory, it turns "auto-apply is off in prod" from a habit into a rule that is checked on every run.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>One approver or two: what the docs do and do not say<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The Scalr pages read for these sessions describe one approval stage gated by a permission. They do not describe a built-in rule requiring two different people, or forbidding the author of the change from approving it; we looked and did not find one. If your auditors require four eyes, decide where that rule lives: in GitLab's merge request approvals before the merge, in who holds <code>runs:apply</code>, or in a process. Merge request approvals themselves are taught in <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/courses/b2-the-merge-request.html">Learn GitLab, session b2</a>.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The status that means "a person must decide".</strong> Scalr's run API documents a status called <code>policy_override</code> and explains it in one line: "at least one <code>soft-mandatory</code> policy failed, so an apply cannot proceed without approval". It is the only status in the list that exists purely to wait for human judgment about a rule, which is exactly why it is worth knowing who holds the permission to end the wait.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers promotion from dev to prod and drift detection</span>
+      <h2>Promotion, and the drift that happens after</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Two things happen to a change outside the run that applied it. Before prod, the same code should have been through dev. After prod, someone may change the real resource by hand. The first is a pattern you build from workspaces; the second is a scheduled check Scalr runs for you.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A drift loop. A schedule, daily or weekly per environment, starts a drift run in refresh-only or plan mode. If drift is found on prod-lake, highlighted, there are three choices: ignore it, sync state with a refresh-only run, or revert infrastructure with a plan and apply run.">
+        <defs>
+          <filter id="s6bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="29" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s6bHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s6bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s6bH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s6bL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s6bS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s6bA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s6bN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s6bA" x="30" y="28">DRIFT DETECTION, ONE ENVIRONMENT</text>
+        <text class="s6bA" x="650" y="28">THREE CHOICES</text>
+
+        <g filter="url(#s6bSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="100" width="180" height="70" rx="10" transform="rotate(-0.6 120 135)" fill="#FFFFFF"/>
+          <rect x="240" y="100" width="180" height="70" rx="10" transform="rotate(0.5 330 135)" fill="#FFF2EA"/>
+          <rect x="450" y="100" width="160" height="70" rx="10" transform="rotate(-0.5 530 135)" fill="#6CCFC4"/>
+          <rect x="650" y="44" width="200" height="54" rx="10" transform="rotate(0.4 750 71)" fill="#FFFFFF"/>
+          <rect x="650" y="112" width="200" height="54" rx="10" transform="rotate(-0.4 750 139)" fill="#FFF2EA"/>
+          <rect x="650" y="180" width="200" height="54" rx="10" transform="rotate(0.4 750 207)" fill="url(#s6bHc)"/>
+          <path d="M212 135 L236 135" marker-end="url(#s6bAr)"/>
+          <path d="M422 135 L446 135" marker-end="url(#s6bAr)"/>
+          <path d="M614 126 L646 76" marker-end="url(#s6bAr)"/>
+          <path d="M614 136 L646 139" marker-end="url(#s6bAr)"/>
+          <path d="M614 146 L646 200" marker-end="url(#s6bAr)"/>
+        </g>
+
+        <text class="s6bH" x="46" y="126">Schedule</text>
+        <text class="s6bS" x="46" y="144">daily or weekly,</text>
+        <text class="s6bS" x="46" y="160">set per environment</text>
+        <text class="s6bH" x="256" y="126">Drift run</text>
+        <text class="s6bS" x="256" y="144">refresh-only or plan;</text>
+        <text class="s6bS" x="256" y="160">not billed</text>
+        <text class="s6bH" x="466" y="126">Drift found</text>
+        <text class="s6bS" x="466" y="144" style="fill:#2B1710">prod-lake: a bucket</text>
+        <text class="s6bS" x="466" y="160" style="fill:#2B1710">setting changed by hand</text>
+        <text class="s6bL" x="666" y="68">Ignore</text>
+        <text class="s6bS" x="666" y="86">accept it, for now</text>
+        <text class="s6bL" x="666" y="136">Sync state</text>
+        <text class="s6bS" x="666" y="154">refresh-only run: keep reality</text>
+        <rect x="660" y="190" width="180" height="34" rx="6" fill="#FFFFFF"/>
+        <text class="s6bL" x="666" y="204">Revert infrastructure</text>
+        <text class="s6bS" x="666" y="219">plan and apply: keep the code</text>
+
+        <text class="s6bN" x="30" y="262">A workspace that applied within the period (24 hours daily, 7 days weekly) is skipped that round.</text>
+        <text class="s6bN" x="30" y="284">Sync and revert both start runs, so both need runs:create. Source: Scalr drift detection docs, read 2026-12-01.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - drift detection finds the difference; a person still decides whether the code or reality wins</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Drift detection, as Scalr documents it<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Setting or rule</th><th>What the docs say</th></tr>
+          <tr><td>Where it is turned on</td><td>"drift detection can be enabled per environment", on a schedule, with optional filters by tags, environment types or a name pattern</td></tr>
+          <tr><td>Which workspaces it checks</td><td>Those with active state and no apply in the period: "daily - in the last 24 hours, weekly - in the last 7 days"</td></tr>
+          <tr><td>How it looks</td><td>A Refresh-Only run (which respects ignore_changes) or a Plan run</td></tr>
+          <tr><td>What you can do</td><td>Ignore; Sync State (a refresh-only run); Revert Infrastructure, where "a <code>plan &amp; apply</code> run will be triggered to rollback infrastructure to the previous state". Both runs need <code>runs:create</code></td></tr>
+          <tr><td>When it stops itself</td><td>It pauses after five consecutive drift runs that failed or were not acted on</td></tr>
+          <tr><td>Cost</td><td>"Drift detection runs do <strong>NOT</strong> count toward billing."</td></tr>
+        </table>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Promotion from dev to prod is a pattern, not a button<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The Scalr pages read for these sessions do not describe a "promote" feature. What they give you is enough to build one: two environments, a workspace in each pointing at the same repository and working directory, and a different policy group linked to each. Ironbark's pattern (constructed):</p>
+        <ol>
+          <li>The merge request gets a dry run in both dev-lake and prod-lake, so reviewers see both plans and both policy verdicts.</li>
+          <li>The merge applies straight away in dev-lake (auto-apply on, dev-guardrails).</li>
+          <li>The same commit waits for approval in prod-lake (auto-apply off, prod-guardrails), and the approver checks that dev applied cleanly first.</li>
+        </ol>
+        <p>Rungs 4 and 5 of the bench are this pattern: the same plan, two workspaces, two different answers.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Sync or revert: teams disagree<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>One school says the code is the truth and every drift is reverted: a hand change is an incident, and reverting it is the fix. The other says a hand change during an outage was often the right call, and reverting it at 03:00 restarts the outage; sync first, then write the change into code through a merge request. Scalr offers both buttons and does not choose. Ironbark's rule (constructed): in prod, nobody reverts without reading the drift plan; in dev, revert by default.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>A check that turns itself off.</strong> Scalr's drift page states that drift detection pauses after five consecutive drift runs that failed or were not acted on. It is a sensible default, since a check nobody reads is noise, and it is also a reminder: a team that ignores five drift reports in a row will stop getting them. Who reads the report is part of the design, the same as who holds <code>runs:apply</code>.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers how the bench decides a run</span>
+      <h2>How the bench decides a run</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">The bench holds five constructed Ironbark plans in Terraform's JSON plan shape: a list of <code>resource_changes</code>, each with an address, a type and <code>change.actions</code>, plus the values before and after. For each plan it does what Scalr does after the plan stage, in this order: evaluate each policy, apply the enforcement level the environment's policy group gives it, decide the run outcome, and check that the workspace's credentials would be accepted by AWS.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The bench pipeline. Plan JSON resource changes feed three rules: required tags, no public S3, no delete of a database. Their results pass through the policy group's enforcement levels, prod soft hard hard, dev advisory and hard, to a run outcome and who must act, highlighted. Under the pipeline, a credential check asks whether the role's trust policy admits this workspace's sub claim.">
+        <defs>
+          <filter id="s6cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="31" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s6cHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s6cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s6cH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s6cL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s6cS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s6cA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s6cN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s6cA" x="30" y="30">THE PLAN</text>
+        <text class="s6cA" x="240" y="30">THREE RULES</text>
+        <text class="s6cA" x="470" y="30">ENFORCEMENT</text>
+        <text class="s6cA" x="690" y="30">OUTCOME</text>
+
+        <g filter="url(#s6cSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="80" width="170" height="96" rx="10" transform="rotate(-0.5 115 128)" fill="url(#s6cHc)"/>
+          <rect x="240" y="46" width="190" height="42" rx="9" transform="rotate(0.5 335 67)" fill="#FFFFFF"/>
+          <rect x="240" y="106" width="190" height="42" rx="9" transform="rotate(-0.5 335 127)" fill="#FFFFFF"/>
+          <rect x="240" y="166" width="190" height="42" rx="9" transform="rotate(0.4 335 187)" fill="#FFFFFF"/>
+          <rect x="470" y="60" width="180" height="134" rx="10" transform="rotate(-0.3 560 127)" fill="#FFF2EA"/>
+          <rect x="690" y="80" width="160" height="96" rx="10" transform="rotate(0.5 770 128)" fill="#6CCFC4"/>
+          <rect x="30" y="222" width="820" height="36" rx="9" transform="rotate(0.1 440 240)" fill="#FFFFFF"/>
+          <path d="M204 112 L236 72" marker-end="url(#s6cAr)"/>
+          <path d="M204 128 L236 128" marker-end="url(#s6cAr)"/>
+          <path d="M204 144 L236 184" marker-end="url(#s6cAr)"/>
+          <path d="M434 128 L466 128" marker-end="url(#s6cAr)"/>
+          <path d="M654 128 L686 128" marker-end="url(#s6cAr)"/>
+        </g>
+
+        <rect x="40" y="104" width="150" height="48" rx="6" fill="#FFFFFF"/>
+        <text class="s6cH" x="48" y="122">Plan JSON</text>
+        <text class="s6cS" x="48" y="140">resource_changes</text>
+        <text class="s6cL" x="254" y="72">Required tags</text>
+        <text class="s6cL" x="254" y="132">No public S3</text>
+        <text class="s6cL" x="254" y="192">No delete of a database</text>
+        <text class="s6cH" x="484" y="84">Policy group</text>
+        <text class="s6cS" x="484" y="108">prod-guardrails:</text>
+        <text class="s6cS" x="484" y="124">soft, hard, hard</text>
+        <text class="s6cS" x="484" y="150">dev-guardrails:</text>
+        <text class="s6cS" x="484" y="166">advisory, hard, none</text>
+        <text class="s6cH" x="704" y="118">Run outcome</text>
+        <text class="s6cS" x="704" y="136" style="fill:#2B1710">and who must act</text>
+        <text class="s6cL" x="46" y="245">Credential check: does the role's trust policy admit this workspace's scalr.io:sub claim?</text>
+
+        <text class="s6cN" x="30" y="284">Rules, levels and plans are the Constructed Ironbark Freight example; the stage order and level meanings are Scalr's.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the same plan can get a different outcome in another environment, because the levels belong to the group, not the rule</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The three rules, in the bench's words<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>These are the rules you wrote in session 5. The bench's engine implements exactly these conditions, and a Python twin in the repository implements them again and must agree on every value.</p>
+        <table class="clean">
+          <tr><th>Rule</th><th>Fails when</th></tr>
+          <tr><td>Required tags</td><td>A created or updated aws_s3_bucket, aws_db_instance or aws_glue_job lacks owner, cost_centre or data_class in its after tags</td></tr>
+          <tr><td>No public S3</td><td>A created or updated aws_s3_bucket_public_access_block sets any of its four settings to anything but true</td></tr>
+          <tr><td>No delete of a database</td><td>An aws_db_instance or aws_rds_cluster has "delete" anywhere in its actions, so a replace counts</td></tr>
+        </table>
+        <div class="prompt-box good"><span class="label">★ The database rule, as Rego (scan the whole list)</span>package terraform
+import rego.v1
+import input.tfplan as tfplan
+
+deny contains msg if {
+    resource := tfplan.resource_changes[_]
+    resource.type in {"aws_db_instance", "aws_rds_cluster"}
+    "delete" in resource.change.actions
+    msg := sprintf("%s will be deleted (actions: %v)", [resource.address, resource.change.actions])
+}</div>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Why "anywhere in the list" matters<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>HashiCorp's JSON format lists the valid action lists, including <code>["delete", "create"]</code> (destroy, then create: the default replace) and <code>["create", "delete"]</code> (create before destroy), and advises callers to "just scan the list for "delete" to recognize all three situations". A rule that reads only the last action sees "create" for a default replace and lets it through.</p>
+        <p>The bench uses that mistake as its planted fault. Its footer runs a self-test twice: once on the real engine, which must stop every must-stop plan, and once with the database rule reading only the last action, which must fail the test. If the planted fault ever passed, the self-test itself would be broken.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>What the bench does not model<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <ul>
+          <li>Pre-plan policies on <code>tfrun</code>, cost estimation and hooks: named in sessions 1 and 5, not computed here.</li>
+          <li>The real Scalr API and real OPA: the engine implements the same conditions in plain JavaScript so it runs in a page without an account.</li>
+          <li>The audience claim: the credential check compares the sub only, because a run can choose its own audience (session 4).</li>
+          <li>Approval by a person: the bench says who must act; it cannot act for them.</li>
+        </ul>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>Read the actions, not the summary line.</strong> HashiCorp's documentation of the JSON plan exists because the human-readable plan is a summary. Its own advice for anyone writing tooling over it is to scan the whole actions list for "delete". Scalr's examples page includes a rule that reads only the last action, written for a different case (refusing to destroy a Scalr workspace with state). Copying a rule from one case into another without rereading the condition is how a sound check becomes a gap.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Five plans through the gate, then break it</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">Five plans from one week at Ironbark (Constructed Ironbark Freight example), then two changes to the gate itself that a tired team might make on a Friday. Work through the steps with the bench open. Every number in the steps is one the bench prints.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bars. Gate as designed: 3 of 3 bad plans stopped and 2 of 2 good plans proceed. Every policy advisory: 0 of 3 bad plans stopped and 3 of 3 bad plans pass the policy check.">
+        <defs>
+          <filter id="s6dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="43" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+        </defs>
+        <style>
+          .s6dL { font: 600 12px Inter, sans-serif; fill: #2B1710; text-anchor: end; }
+          .s6dW { font: 800 12px Inter, sans-serif; fill: #FFFFFF; }
+          .s6dV { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s6dA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s6dN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s6dA" x="30" y="40">THE SCORECARD, AS THE BENCH COMPUTES IT</text>
+
+        <g filter="url(#s6dSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="260" y="70" width="480" height="30" rx="6" fill="#AB3B03"/>
+          <rect x="260" y="122" width="480" height="30" rx="6" fill="#AB3B03"/>
+          <path d="M262 174 L262 204"/>
+          <rect x="260" y="226" width="480" height="30" rx="6" fill="#FCA5A5" stroke="#991B1B"/>
+        </g>
+
+        <text class="s6dL" x="240" y="90">Designed: bad stopped</text>
+        <text class="s6dL" x="240" y="142">Designed: good proceed</text>
+        <text class="s6dL" x="240" y="194">Advisory: bad stopped</text>
+        <text class="s6dL" x="240" y="246">Advisory: bad pass</text>
+        <text class="s6dW" x="272" y="90">3 of 3</text>
+        <text class="s6dW" x="272" y="142">2 of 2</text>
+        <text class="s6dV" x="276" y="194">0 of 3</text>
+        <text class="s6dV" x="272" y="246">3 of 3</text>
+
+        <text class="s6dN" x="30" y="284">Bars are counts of the five constructed plans. Good plans proceed in both columns; only the bad ones change.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - "make everything advisory" does not make the good plans faster; it only lets the bad ones through</figcaption>
+    </figure>
+
+    <div class="pac-bench" data-mode="full" data-rung="clean"></div>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Rung 1: a clean change still waits.</strong> Press <em>1 · Retag the raw bucket</em>. The headline reads <strong>waits for approval</strong>; the pills read run status planned, on the merge request passes, 3 of 3 must-stop plans stopped across the ladder, and the ironbark-scalr-prod role admits this workspace. Every rule passes. The run still stops, because prod-lake has auto-apply off: someone with <code>runs:apply</code> must say yes.</p>
+      </div>
+      <div class="step">
+        <p><strong>Rung 2: a soft failure asks a person.</strong> Press <em>2 · New archive bucket, no cost centre</em>. <strong>needs override</strong>, status policy_override. The rule list names the resource: <code>aws_s3_bucket.scan_archive</code> is missing tag cost_centre. Note the second pill: on the merge request the same plan fails outright, because a plan-only run treats soft-mandatory as hard.</p>
+      </div>
+      <div class="step">
+        <p><strong>Rung 3: a hard failure has no override.</strong> Press <em>3 · Exports bucket opened to the public</em>. <strong>blocked</strong>, status errored. The failing line reads <code>aws_s3_bucket_public_access_block.exports</code> sets block_public_policy and restrict_public_buckets to false. Tags are fine; it does not matter.</p>
+      </div>
+      <div class="step">
+        <p><strong>Rung 4: read the actions.</strong> Press <em>4 · Rename the orders database</em>. <strong>blocked</strong>. The plan table shows <code>aws_db_instance.orders</code> with actions <code>["delete", "create"]</code>, and the rule says it will be deleted (actions: delete, create). A rename that reads like a tidy-up would have destroyed the production orders database and built an empty one.</p>
+        <div class="prompt-box good"><span class="label">★ Step 4 · the resource change the rule read (constructed)</span>{
+  "address": "aws_db_instance.orders",
+  "type": "aws_db_instance",
+  "change": {
+    "actions": ["delete", "create"],
+    "before": { "identifier": "orders-db",       "engine": "postgres" },
+    "after":  { "identifier": "ironbark-orders", "engine": "postgres" }
+  }
+}</div>
+      </div>
+      <div class="step">
+        <p><strong>Rung 5: same plan, other environment.</strong> Press <em>5 · Same rename, in dev</em>. <strong>applies</strong>, status applied, credentials from the ironbark-scalr-dev role. Dev's policy group has no database rule and dev-lake has auto-apply on, so the run goes straight through. That is the promotion pattern from Part 2: dev proves the change, prod refuses the delete.</p>
+      </div>
+      <div class="step">
+        <p><strong>Break 1: "just make it advisory".</strong> Press the dashed <em>Make every policy advisory</em>, then press rungs 2, 3 and 4 again. Each one now reads <strong>waits for approval</strong>, and the alert reads: passed the policy check with every policy advisory: New archive bucket, no cost centre; Exports bucket opened to the public; Rename the orders database. 3 warnings were printed. The pill drops to 0 of 3 must-stop plans stopped. Rungs 1 and 5 are unchanged: the downgrade made nothing good faster.</p>
+      </div>
+      <div class="step">
+        <p><strong>Break 2: one wildcard.</strong> Press the dashed button again to restore the gate, then press <em>Wildcard the prod role's OIDC subject</em>. Read the credential panel under the bench: Ironbark dev-lake can assume ironbark-scalr-prod, and so can Ironbark prod-reporting. dev-lake has auto-apply on and an advisory tag rule; with this trust policy, code in dev can ask for production credentials. No policy check sees it, because the policy group never looks at the trust policy.</p>
+      </div>
+      <div class="step">
+        <p><strong>Read the scorecard.</strong> Restore the trust policy and press <em>Scorecard</em>. Copy the table and write one sentence for each column. Then look at the footer: engine self-test pass; planted fault (a database rule that reads only the last action) detected: yes.</p>
+        <div class="prompt-box good"><span class="label">★ Step 8 · Ironbark's gate scorecard, as the bench prints it (constructed)</span>PLAN                                   WORKSPACE   SHOULD       AS DESIGNED          ALL ADVISORY         ON THE MR
+1 Retag the raw bucket                 prod-lake   proceed      waits for approval   waits for approval   passes
+2 New archive bucket, no cost centre   prod-lake   be stopped   needs override       waits for approval   fails the merge request
+3 Exports bucket opened to the public  prod-lake   be stopped   blocked              waits for approval   fails the merge request
+4 Rename the orders database           prod-lake   be stopped   blocked              waits for approval   fails the merge request
+5 Same rename, in dev                  dev-lake    proceed      applies              applies              passes
+
+As designed: 3 of 3 must-stop plans stopped, 2 of 2 good plans proceed
+All advisory: 0 of 3 stopped, 3 bad plans pass the gate</div>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>Argue about levels with the scorecard open.</strong> Whether a rule should be hard, soft or advisory is a real disagreement, and fast-moving teams have good reasons to start soft. The scorecard turns it into a specific question: which of these three plans are you willing to let an approver catch on a busy afternoon?</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>After the last session</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Name your approvers.</strong> For your production stack, list who can approve an apply today. If the answer is "anyone with access", write down who it should be.</li>
+      <li><strong>Pick a level for each of your rules.</strong> Write three rules your team would want, and give each a level: hard-mandatory, soft-mandatory or advisory. Add one sentence per rule saying what goes wrong if it is one level lower.</li>
+      <li><strong>Decide your drift rule.</strong> For prod and for dev, write whether drift is synced or reverted by default, and who reads the report.</li>
+      <li><strong>Answer the four questions one last time.</strong> For your next real change: who runs the plan, with whose credentials, which policy could stop it, who says yes. If all four have a named answer, the path is built.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 6 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · In prod-lake, every policy passes and auto-apply is off. What happens to the run?</p>
+      <button class="qopt" type="button">A · It applies immediately</button>
+      <button class="qopt" type="button">B · It errors, because nothing approved it</button>
+      <button class="qopt" type="button">C · It waits at apply approval for someone holding runs:apply</button>
+      <button class="qopt" type="button">D · It waits for someone holding policy-checks:override</button>
+      <p class="qwhy">With auto-apply off the run stops at the Apply Approval stage. The override permission is only for soft-mandatory failures.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">2 · A plan's resource change for a database has actions ["delete", "create"]. A rule checks only the last action for "delete". What does the rule do?</p>
+      <button class="qopt" type="button">A · It misses the replace, because the last action is "create"</button>
+      <button class="qopt" type="button">B · It catches it, because a replace always ends in delete</button>
+      <button class="qopt" type="button">C · It errors, because the list has two items</button>
+      <button class="qopt" type="button">D · It catches it only in dev</button>
+      <p class="qwhy">A default replace is delete, then create. HashiCorp's advice is to scan the whole list for "delete"; the bench plants exactly this fault and its self-test must catch it.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">3 · Drift detection finds that someone changed a prod bucket setting by hand during an incident. Which statement is true?</p>
+      <button class="qopt" type="button">A · Scalr reverts it automatically</button>
+      <button class="qopt" type="button">B · Drift runs are billed like normal runs</button>
+      <button class="qopt" type="button">C · The only choice is to revert the infrastructure</button>
+      <button class="qopt" type="button">D · A person chooses: ignore, sync state with a refresh-only run, or revert with a plan and apply run</button>
+      <p class="qwhy">Scalr reports drift and offers three choices; sync and revert both start runs and need runs:create. Drift runs are not billed.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Workspaces, Runs</span><span class="note">Apply Approval stage, runs:apply and runs:cancel, Slack and Teams approvals; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Auto-Apply Runs, Examples</span><span class="note">Auto-apply stops for policy checks; the prevent auto-apply pre-plan rule; the last-action rule example; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr API: Get a Run</span><span class="note">Run statuses incl. planned, policy_override, errored, applied; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Drift Detection</span><span class="note">Per-environment schedule, skip rule, run modes, three remediations, auto-pause, not billed; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Identity and Access Management</span><span class="note">Access policies bind a role to users, teams or service accounts at account, environment or workspace scope; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">HashiCorp: JSON Output Format</span><span class="note">resource_changes and the valid actions lists; scan for "delete"; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Promotion and four-eyes approval</span><span class="note">No Scalr feature found for either; taught as patterns, labelled as such</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Sync or revert, hard or advisory</span><span class="note">Taught as open disagreements; the bench shows costs, not a verdict</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; the five plans, two policy groups, three workspaces and four tokens are invented for teaching</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 6 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Apply approval</b><span>Auto-apply off means the run waits; runs:apply approves, runs:cancel can discard.</span></div>
+      <div class="cheat-item"><b>Auto-apply</b><span>Plan straight to apply unless a policy stops it. Refuse it in prod with a pre-plan rule.</span></div>
+      <div class="cheat-item"><b>Outcomes</b><span>Hard fail: errored. Soft fail: policy_override. Pass: applies or waits for approval.</span></div>
+      <div class="cheat-item"><b>Promotion</b><span>Same commit, two workspaces, two policy groups; dev applies, prod waits.</span></div>
+      <div class="cheat-item"><b>Drift</b><span>Scheduled per environment; ignore, sync state, or revert infrastructure; not billed.</span></div>
+      <div class="cheat-item"><b>Scan for delete</b><span>A replace is ["delete", "create"]; a rule reading only the last action misses it.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Where next</span>
+    <p>You can now answer the four questions for any change Ironbark makes: who ran the plan, with whose credentials, which policy could stop it, and who said yes. For the Terraform underneath, take <a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/">Learn Terraform</a>; for pipelines, <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/">Learn GitLab</a>; for the roles and trust policies this path relies on, <a href="https://phoebefu6.github.io/learn-aws-foundation-with-phoebe/courses/04-roles-trust-and-oidc.html">Roles, trust and OIDC</a>. The data app and the agent-ready platform that ship through this path are taught elsewhere in the series.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 6 of 6 · learn-gitlab-scalr-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="05-policy-checks-stop-a-bad-plan.html">← Prev: Policy checks stop a bad plan</a> &nbsp;·&nbsp; <a href="../index.html">Course home</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/pac-sample.js?v=1"></script>
+<script src="../assets/pac-live.js?v=2"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>

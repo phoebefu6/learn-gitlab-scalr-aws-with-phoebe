@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Six sessions on one governed deploy path: GitLab merge requests, Scalr remote runs, OIDC instead of stored AWS keys, OPA policy checks, approvals and drift, and a policy gate bench in your browser. Free, by Phoebe Fu.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Learn Platform as Code: GitLab, Scalr, AWS with Phoebe">
+<meta property="og:description" content="Wire the deploy path end to end: GitLab CI hands Terraform to Scalr remote runs, OIDC replaces stored keys, and policy checks stop a bad plan before it touches AWS.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Learn Platform as Code: GitLab, Scalr, AWS with Phoebe">
+<meta name="twitter:description" content="A policy gate bench in your browser: five plans, two policy groups, one downgrade and one wildcard that break it.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Learn Platform as Code: GitLab, Scalr, AWS with Phoebe</title>
+<link rel="stylesheet" href="assets/style.css?v=2">
+<style>
+
+  .stats-row { display: flex; gap: 2.4rem; margin-top: 1.5rem; flex-wrap: wrap; }
+  .stat b { display: block; font-size: 2.1rem; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: .72rem; opacity: 1; text-transform: uppercase; letter-spacing: .09em; font-weight: 600; }
+
+  .course-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+  .course-card {
+    border: 1px solid var(--hairline);
+    border-top: 4px solid var(--diff, var(--indigo));
+    border-radius: var(--radius);
+    padding: 1.2rem 1.3rem 1.1rem;
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    text-decoration: none;
+    color: var(--ink);
+    background: #fff;
+    transition: box-shadow .15s ease, border-color .15s ease, transform .15s ease;
+    position: relative;
+  }
+  .course-card:hover { border-color: var(--indigo-soft); border-top-color: var(--diff, var(--indigo)); box-shadow: 0 8px 28px rgba(var(--shadow-rgb),.16); transform: translateY(-3px); }
+  .course-card .cicon { font-size: 1.7rem; line-height: 1; }
+  .course-card .cnum { font-size: .72rem; font-weight: 700; color: var(--indigo); text-transform: uppercase; letter-spacing: .1em; }
+  .course-card h3 { font-size: 1.05rem; font-weight: 800; line-height: 1.3; }
+  .course-card p { font-size: .85rem; color: var(--muted); flex: 1; }
+  .course-card .meta { display: flex; gap: .4rem; flex-wrap: wrap; }
+
+  .diff-legend { display: flex; gap: 1rem; margin-top: 1.6rem; font-size: .74rem; color: var(--muted); font-weight: 600; flex-wrap: wrap; }
+  .diff-legend i { display: inline-block; width: .85rem; height: .35rem; border-radius: 999px; margin-right: .35rem; vertical-align: middle; }
+
+  .paths { margin-top: 2.6rem; }
+  .paths h2 { font-size: 1.3rem; font-weight: 800; margin-bottom: .3rem; }
+  .paths .plede { color: var(--muted); font-size: .92rem; margin-bottom: .8rem; }
+  .path { display: flex; gap: .55rem; align-items: center; padding: .75rem 0; border-bottom: .5px solid var(--hairline); flex-wrap: wrap; }
+  .path:last-child { border-bottom: none; }
+  .path b { min-width: 15.5rem; font-size: .9rem; }
+  .path .pstep { background: var(--indigo-50); color: var(--indigo-deep); border-radius: 999px; padding: .16rem .68rem; font-weight: 700; font-size: .8rem; text-decoration: none; transition: all .12s ease; }
+  .path .pstep:hover { background: var(--indigo); color: #fff; }
+  .path .parr { color: var(--muted); font-weight: 700; }
+
+  .mm-section { margin-top: 1.6rem; }
+  .mm-section h2 { font-size: 1.3rem; font-weight: 800; margin-bottom: .2rem; }
+  .mm-section .mm-lede { color: var(--muted); font-size: .92rem; margin-bottom: .4rem; }
+  .mm-wrap { border: 1px solid var(--hairline); border-radius: var(--radius); background: linear-gradient(180deg,#fff,var(--indigo-50)); padding: .6rem; overflow-x: auto; }
+  .mm-svg { width: 100%; height: auto; display: block; max-width: 60rem; margin: 0 auto; min-width: 34rem; }
+  .mm-link { cursor: pointer; text-decoration: none; }
+  .mm-node rect { transition: opacity .15s ease, filter .15s ease; }
+  .mm-node text { pointer-events: none; }
+  .mm-link:hover .mm-node rect { filter: brightness(1.06); }
+  .mm-edge { transition: opacity .15s ease; }
+
+  .not-this { border: 1px solid var(--hairline); border-left: 4px solid var(--amber); border-radius: var(--radius); background: #fff; padding: 1.1rem 1.3rem; margin-top: 1.2rem; }
+  .not-this h3 { font-size: .95rem; font-weight: 800; margin-bottom: .5rem; }
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn with Phoebe · Data engineering</div>
+    <h1>Learn <span class="accent">Platform as Code: GitLab, Scalr, AWS</span> with Phoebe</h1>
+    <p class="sub">Wire the deploy path end to end: GitLab CI hands Terraform to Scalr remote runs, OIDC replaces stored keys, and policy checks stop a bad plan before it touches AWS. Six sessions around one question: for one merge request, who ran the plan, with whose credentials, which policy could stop it, and who said yes? Everything runs in the page; there is nothing to sign in to.</p>
+    <div class="stats-row">
+      <div class="stat"><b data-count="6">6</b><span>sessions</span></div>
+      <div class="stat"><b data-count="5">5</b><span>plans through the gate</span></div>
+      <div class="stat"><b data-count="3">3</b><span>policy rules, three levels</span></div>
+      <div class="stat"><b data-count="2">2</b><span>breaks that score worse</span></div>
+      <div class="stat"><b data-count="45">45</b><span>min per session</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section">
+    <div class="paths" style="margin-top:0">
+      <h2>The six sessions 🎯 <span style="font-size:.85rem;font-weight:600;color:var(--muted)">· from "applied from my laptop" to a gate you can score</span></h2>
+      <p class="plede">The running case is <strong>Ironbark Freight</strong> (constructed), the series' regional parcel carrier, whose data platform already exists as Terraform in GitLab. The company, its repositories, workspaces, roles and plans are invented. One stop on its deploy path is built per session, and the last session runs five plans through the finished gate. Scalr, GitLab, AWS, OPA and Terraform behaviour is read from their documentation, dated.</p>
+    </div>
+
+    <div class="course-grid">
+      <a class="course-card" href="courses/01-the-deploy-path-end-to-end.html" style="--diff:#34D399">
+        <span class="cicon">🛤️</span>
+        <span class="cnum">Session 1 · foundations</span>
+        <h3>The deploy path, end to end</h3>
+        <p>Why changes should run in one place: shared state and one lock, credentials off laptops, a record of every run. The path from merge request to AWS, and four questions for every change. Build-along: put a bad Tuesday on the path.</p>
+        <span class="meta"><span class="pill amber">▶ Start here</span></span>
+      </a>
+      <a class="course-card" href="courses/02-accounts-environments-workspaces.html" style="--diff:#FBBF24">
+        <span class="cicon">🏗️</span>
+        <span class="cnum">Session 2 · core</span>
+        <h3>Scalr's shape: account, environments, workspaces</h3>
+        <p>What lives at each level, where state is stored, variables and their scopes, provider configurations, Terraform or OpenTofu per workspace. Build-along: lay out Ironbark's dev and prod.</p>
+        <span class="meta"><span class="pill">structure</span></span>
+      </a>
+      <a class="course-card" href="courses/03-wiring-gitlab-to-scalr.html" style="--diff:#FBBF24">
+        <span class="cicon">🔗</span>
+        <span class="cnum">Session 3 · core</span>
+        <h3>Wiring GitLab to Scalr</h3>
+        <p>Connecting GitLab as a VCS provider, dry runs on merge requests and applies on merge, working directories and trigger patterns for a monorepo, or runs started from a CI job. Build-along: choose for three repos.</p>
+        <span class="meta"><span class="pill">wiring</span></span>
+      </a>
+      <a class="course-card" href="courses/04-oidc-replaces-stored-keys.html" style="--diff:#FB923C">
+        <span class="cicon">🪪</span>
+        <span class="cnum">Session 4 · stretch</span>
+        <h3>OIDC replaces stored keys</h3>
+        <p>An AWS provider configuration that assumes a role by OIDC, the scalr.io sub claim and what a wildcard in it lets in, and taking the keys out of GitLab variables. Build-along: a trust policy for one workspace.</p>
+        <span class="meta"><span class="pill">credentials</span></span>
+      </a>
+      <a class="course-card" href="courses/05-policy-checks-stop-a-bad-plan.html" style="--diff:#FB923C">
+        <span class="cicon">🛑</span>
+        <span class="cnum">Session 5 · stretch</span>
+        <h3>Policy checks stop a bad plan</h3>
+        <p>OPA policy groups, scalr-policy.hcl, hard-mandatory, soft-mandatory and advisory, Rego over the plan's resource_changes, pre-plan and post-plan. Build-along: three rules and a prediction for each.</p>
+        <span class="meta"><span class="pill">policy</span></span>
+      </a>
+      <a class="course-card" href="courses/06-approvals-drift-and-the-policy-gate-bench.html" style="--diff:#F87171">
+        <span class="cicon">🧪</span>
+        <span class="cnum">Session 6 · capstone</span>
+        <h3>Approvals, drift and the policy gate bench</h3>
+        <p>Who says yes, promotion from dev to prod, drift detection. Then the bench: five plans through two policy groups, an all-advisory downgrade and a wildcard trust policy that break the gate.</p>
+        <span class="meta"><span class="pill amber">★ the bench</span></span>
+      </a>
+    </div>
+
+    <div class="diff-legend">
+      <span><i style="background:#34D399"></i>foundations</span>
+      <span><i style="background:#FBBF24"></i>core</span>
+      <span><i style="background:#FB923C"></i>stretch</span>
+      <span><i style="background:#F87171"></i>capstone and bench</span>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="paths" style="margin-top:0">
+      <h2>Your passport 🎫</h2>
+      <p class="plede">Clear all three quiz questions in a session and it gets stamped. Six stamps means you can draw a deploy path, lay out environments and workspaces, choose between VCS-driven and CLI-driven runs, write a trust policy pinned to one workspace, give a policy the right enforcement level, and say who must act on any run. Stamps live in this browser only.</p>
+    </div>
+    <div class="pp-strip"></div>
+  </section>
+
+  <section class="section">
+    <div class="not-this">
+      <h3>What this is not, so you land in the right place 🧭</h3>
+      <table class="clean">
+        <tr><th>If your question is</th><th>Go here instead</th></tr>
+        <tr><td>How do I write HCL, manage state, read a plan?</td><td><a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/">Learn Terraform ↗</a></td></tr>
+        <tr><td>How do I write a .gitlab-ci.yml, use variables, environments and manual gates?</td><td><a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/">Learn GitLab ↗</a></td></tr>
+        <tr><td>What is a role, a trust policy, OIDC for a pipeline?</td><td><a href="https://phoebefu6.github.io/learn-aws-foundation-with-phoebe/courses/04-roles-trust-and-oidc.html">AWS Foundation, roles, trust and OIDC ↗</a></td></tr>
+        <tr><td>How do I write the statements inside an IAM policy?</td><td><a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b2-iam-policies-as-code.html">Learn AWS, IAM policies as code ↗</a></td></tr>
+        <tr><td><strong>Our Terraform exists, and I cannot say who ran the last prod apply, with which key, or what could have stopped it.</strong></td><td><strong>you are in the right place</strong></td></tr>
+      </table>
+      <p style="margin-top:.7rem;font-size:.86rem;color:var(--muted)"><strong>The path only.</strong> The lake, its governance, cross-account sharing and the foundation it stands on are taught in the series' other courses; the data app and the agent-ready platform that ship through this path are taught elsewhere in the series.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="paths">
+      <h2>Choose your path 🗺️</h2>
+      <p class="plede">Three doors into the same habit: before a change reaches AWS, ask who ran it, with what, under which rule, and who said yes.</p>
+      <div class="path"><b>🧭 I lead a platform team</b>
+        <a class="pstep" href="courses/01-the-deploy-path-end-to-end.html">1</a><span class="parr">→</span>
+        <a class="pstep" href="courses/05-policy-checks-stop-a-bad-plan.html">5</a><span class="parr">→</span>
+        <a class="pstep" href="courses/06-approvals-drift-and-the-policy-gate-bench.html">6</a>
+        <span style="font-size:.82rem;color:var(--muted)">the path, the rules, the scorecard</span>
+      </div>
+      <div class="path"><b>🔧 I wire the pipeline</b>
+        <a class="pstep" href="courses/02-accounts-environments-workspaces.html">2</a><span class="parr">→</span>
+        <a class="pstep" href="courses/03-wiring-gitlab-to-scalr.html">3</a><span class="parr">→</span>
+        <a class="pstep" href="courses/06-approvals-drift-and-the-policy-gate-bench.html">6</a>
+        <span style="font-size:.82rem;color:var(--muted)">the shape, the GitLab wiring, then run the gate</span>
+      </div>
+      <div class="path"><b>🔑 I want no stored keys</b>
+        <a class="pstep" href="courses/01-the-deploy-path-end-to-end.html">1</a><span class="parr">→</span>
+        <a class="pstep" href="courses/04-oidc-replaces-stored-keys.html">4</a><span class="parr">→</span>
+        <a class="pstep" href="courses/06-approvals-drift-and-the-policy-gate-bench.html">6</a>
+        <span style="font-size:.82rem;color:var(--muted)">the four questions, OIDC, then the wildcard break</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="paths" style="margin-top:0">
+      <h2>What is honest here 🧾</h2>
+      <p class="plede">The bench computes for real; the company is constructed; the docs are read at their source; illustrative output is labelled.</p>
+    </div>
+    <table class="clean">
+      <tr><th>Claim</th><th>Status</th></tr>
+      <tr><td>Every policy result, run outcome and credential check on the bench</td><td><strong>Really computed</strong> in your browser from plans in Terraform's JSON plan shape, three rules and two policy groups. A Python twin produces the same values</td></tr>
+      <tr><td>Ironbark Freight, its repositories, workspaces, roles and plans</td><td><strong>Constructed</strong> for teaching and labelled on every page; account ids are AWS documentation ids; no real company or person</td></tr>
+      <tr><td>Scalr, GitLab, AWS IAM, OPA and Terraform behaviour</td><td><strong>Read at source</strong> on 2026-12-01. These products change often; re-check before you rely on a detail</td></tr>
+      <tr><td>Config, CLI and run output shown on the pages</td><td><strong>Illustrative,</strong> written to match the documented formats; your output will differ</td></tr>
+      <tr><td>VCS-driven or CLI-driven runs; hard gates or advisory ones; sync or revert drift</td><td><strong>Unsettled:</strong> teams disagree for good reasons; both sides are shown</td></tr>
+      <tr><td>Scalr as a vendor</td><td><strong>Described, not endorsed:</strong> only documented features, and four alternatives named in session 1</td></tr>
+    </table>
+  </section>
+
+  <section class="section mm-section">
+    <h2>The knowledge map 🧠</h2>
+    <p class="mm-lede">The whole deploy path at a glance - hover a session to spotlight its concepts, click any node to jump in.</p>
+    <div class="mm-wrap"><div id="mindmap"></div></div>
+  </section>
+
+  <footer class="pagefoot">
+    <span>learn-gitlab-scalr-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span>Neighbours on the shelf: <a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/">Terraform ↗</a> &nbsp;·&nbsp; <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/">GitLab ↗</a> &nbsp;·&nbsp; <a href="https://phoebefu6.github.io/learn-aws-foundation-with-phoebe/">AWS Foundation ↗</a></span>
+  </footer>
+
+</main>
+
+<script>
+window.MINDMAP_DATA = {
+ "title": "Platform as Code\nGitLab, Scalr, AWS",
+ "centerColor": "#6A2402",
+ "sessions": [
+  {
+   "label": "The deploy path,\nend to end",
+   "href": "courses/01-the-deploy-path-end-to-end.html",
+   "color": "#34D399",
+   "concepts": [
+    {
+     "label": "Why one place runs",
+     "href": "courses/01-the-deploy-path-end-to-end.html"
+    },
+    {
+     "label": "MR to apply, two runs",
+     "href": "courses/01-the-deploy-path-end-to-end.html"
+    },
+    {
+     "label": "Four questions",
+     "href": "courses/01-the-deploy-path-end-to-end.html"
+    }
+   ]
+  },
+  {
+   "label": "Account, envs,\nworkspaces",
+   "href": "courses/02-accounts-environments-workspaces.html",
+   "color": "#FBBF24",
+   "concepts": [
+    {
+     "label": "State per workspace",
+     "href": "courses/02-accounts-environments-workspaces.html"
+    },
+    {
+     "label": "Variable scopes",
+     "href": "courses/02-accounts-environments-workspaces.html"
+    },
+    {
+     "label": "Provider configurations",
+     "href": "courses/02-accounts-environments-workspaces.html"
+    }
+   ]
+  },
+  {
+   "label": "Wiring GitLab\nto Scalr",
+   "href": "courses/03-wiring-gitlab-to-scalr.html",
+   "color": "#FBBF24",
+   "concepts": [
+    {
+     "label": "VCS provider",
+     "href": "courses/03-wiring-gitlab-to-scalr.html"
+    },
+    {
+     "label": "Trigger patterns",
+     "href": "courses/03-wiring-gitlab-to-scalr.html"
+    },
+    {
+     "label": "VCS or CLI-driven",
+     "href": "courses/03-wiring-gitlab-to-scalr.html"
+    }
+   ]
+  },
+  {
+   "label": "OIDC replaces\nstored keys",
+   "href": "courses/04-oidc-replaces-stored-keys.html",
+   "color": "#FB923C",
+   "concepts": [
+    {
+     "label": "scalr.io sub claim",
+     "href": "courses/04-oidc-replaces-stored-keys.html"
+    },
+    {
+     "label": "Pinned trust policy",
+     "href": "courses/04-oidc-replaces-stored-keys.html"
+    },
+    {
+     "label": "Keys out of GitLab",
+     "href": "courses/04-oidc-replaces-stored-keys.html"
+    }
+   ]
+  },
+  {
+   "label": "Policy checks stop\na bad plan",
+   "href": "courses/05-policy-checks-stop-a-bad-plan.html",
+   "color": "#FB923C",
+   "concepts": [
+    {
+     "label": "Policy groups",
+     "href": "courses/05-policy-checks-stop-a-bad-plan.html"
+    },
+    {
+     "label": "Enforcement levels",
+     "href": "courses/05-policy-checks-stop-a-bad-plan.html"
+    },
+    {
+     "label": "Rego on the plan",
+     "href": "courses/05-policy-checks-stop-a-bad-plan.html"
+    }
+   ]
+  },
+  {
+   "label": "Approvals, drift\nand the bench",
+   "href": "courses/06-approvals-drift-and-the-policy-gate-bench.html",
+   "color": "#F87171",
+   "concepts": [
+    {
+     "label": "Apply approval",
+     "href": "courses/06-approvals-drift-and-the-policy-gate-bench.html"
+    },
+    {
+     "label": "Drift detection",
+     "href": "courses/06-approvals-drift-and-the-policy-gate-bench.html"
+    },
+    {
+     "label": "The policy gate bench",
+     "href": "courses/06-approvals-drift-and-the-policy-gate-bench.html"
+    }
+   ]
+  }
+ ]
+};
+</script>
+<script src="assets/mindmap.js?v=1"></script>
+<script src="assets/app.js?v=1"></script>
+</body>
+</html>
