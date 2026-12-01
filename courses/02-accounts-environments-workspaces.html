@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 2 of 6. Scalr's three levels - account, environments, workspaces - and where state, variables, credentials and the Terraform or OpenTofu engine live in each.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Scalr's shape: account, environments, workspaces - learn gitlab scalr aws with phoebe">
+<meta property="og:description" content="Session 2 of 6. Which scope's value does a run actually get, where does its state live, and whose credentials does it carry?">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/courses/02-accounts-environments-workspaces.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Scalr's shape: account, environments, workspaces - learn gitlab scalr aws with phoebe">
+<meta name="twitter:description" content="Session 2 of 6. Account, environments, workspaces, and what each one holds.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-gitlab-scalr-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 2 · Scalr's shape: account, environments, workspaces - learn gitlab scalr aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-gitlab-scalr-aws-with-phoebe</a> / Session 2 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Platform as Code: GitLab, Scalr, AWS with Phoebe · Session 2 of 6</div>
+    <h1>Scalr's shape: <span class="accent">account, environments, workspaces</span></h1>
+    <p class="sub">Every remote-run platform has a shape, and the shape decides more than it looks like it should: who can see production state, which AWS account a run lands in, and which value of a variable wins when three people set it in three places. Scalr's shape is three levels deep. Tonight we learn what lives at each level, then lay out Ironbark's dev and prod so that the right things are inherited and the right things are locked.</p>
+    <div class="chip-row">
+      <span class="chip level">🟡 Core</span>
+      <span class="chip audience">Platform and data engineers who read Terraform and .gitlab-ci.yml but have never used a remote-run platform</span>
+      <span class="chip audience">Browser only, no accounts needed</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Three levels, state and variables, credentials</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: lay out Ironbark's dev and prod</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">Session 1 drew the path a change travels. Every stop on it happens inside a Scalr workspace, and every workspace sits inside an environment, inside an account. Before we wire GitLab in (session 3) or hand a run its AWS role (session 4), we need to know where each thing is created, where it is inherited, and who can override it. The running case is still the Constructed Ironbark Freight example: one Scalr account called ironbark, two AWS accounts (dev 111122223333, prod 444455556666), and three workspaces to place. The Scalr behaviour is real, read from Scalr's documentation on 2026-12-01.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Ironbark's Scalr layout on one page: which environment maps to which AWS account, where four variables are set and which value each run actually gets, which provider configuration each environment hands down, and the illustrative Terraform that declares it. You will also be able to answer the question an auditor asks first: who can read production state?</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers account scope, environments and workspaces</span>
+      <h2>Three levels, and what lives at each</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Scalr nests three levels. The account scope is where a central admin team works and creates the shared objects. Environments group workspaces together with the teams, policies and variables that apply to them. Workspaces are where runs actually execute and where state is kept. The rule that holds the shape together is one direction: things are created high and assigned down.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Nested boxes. The account scope, where the admin team creates provider configurations, OPA policy groups and VCS providers, contains two environments, dev and prod. Each environment holds teams, a policy group link, variables and a default provider configuration, assigned down from the account. Dev contains workspace dev-lake; prod contains prod-lake and prod-reporting. Each workspace holds exactly one state file. Arrows show objects assigned down and inherited, and end users cannot remove them.">
+        <defs>
+          <filter id="s2aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="12" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s2aHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s2aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s2aH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s2aL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s2aS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s2aA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s2aN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <g filter="url(#s2aSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="30" width="820" height="350" rx="14" transform="rotate(-0.2 440 205)" fill="#FFF2EA"/>
+          <path d="M240 86 L240 124" marker-end="url(#s2aAr)"/>
+          <path d="M640 86 L640 124" marker-end="url(#s2aAr)"/>
+          <rect x="60" y="128" width="360" height="220" rx="12" transform="rotate(0.3 240 238)" fill="#FFFFFF"/>
+          <rect x="460" y="128" width="360" height="220" rx="12" transform="rotate(-0.3 640 238)" fill="#FFFFFF"/>
+          <rect x="72" y="160" width="250" height="34" rx="7" transform="rotate(-1 197 177)" fill="#6CCFC4"/>
+          <rect x="472" y="160" width="250" height="34" rx="7" transform="rotate(1 597 177)" fill="#6CCFC4"/>
+          <path d="M155 198 L155 224" marker-end="url(#s2aAr)"/>
+          <path d="M555 198 L555 224" marker-end="url(#s2aAr)"/>
+          <path d="M735 198 L735 224" marker-end="url(#s2aAr)"/>
+          <rect x="80" y="228" width="150" height="96" rx="9" transform="rotate(-1.5 155 276)" fill="#FFF2EA"/>
+          <rect x="480" y="228" width="150" height="96" rx="9" transform="rotate(1.2 555 276)" fill="#FFF2EA"/>
+          <rect x="660" y="228" width="150" height="96" rx="9" transform="rotate(-1 735 276)" fill="#FFF2EA"/>
+          <rect x="94" y="282" width="120" height="30" rx="5" transform="rotate(1 154 297)" fill="url(#s2aHc)"/>
+          <rect x="494" y="282" width="120" height="30" rx="5" transform="rotate(-1 554 297)" fill="url(#s2aHc)"/>
+          <rect x="674" y="282" width="120" height="30" rx="5" transform="rotate(1 734 297)" fill="url(#s2aHc)"/>
+        </g>
+
+        <text class="s2aH" x="50" y="56">Account scope: the admin team works here</text>
+        <text class="s2aS" x="50" y="74">creates provider configurations, OPA policy groups and VCS providers, then assigns them down</text>
+        <text class="s2aA" x="250" y="110">assigned down</text>
+        <text class="s2aA" x="650" y="110">assigned down</text>
+
+        <text class="s2aH" x="76" y="152">Environment: dev</text>
+        <text class="s2aS" x="84" y="174" style="fill:#2B1710">teams, policy group link, variables</text>
+        <text class="s2aS" x="84" y="188" style="fill:#2B1710">default provider configuration</text>
+        <text class="s2aA" x="165" y="216">inherited</text>
+        <text class="s2aL" x="94" y="250">dev-lake</text>
+        <text class="s2aS" x="94" y="268">runs execute here</text>
+        <rect x="100" y="287" width="96" height="18" rx="4" fill="#FFFFFF"/>
+        <text class="s2aS" x="106" y="300">1 state file</text>
+        <text class="s2aS" x="250" y="262">explicit access only:</text>
+        <text class="s2aS" x="250" y="278">users see an environment</text>
+        <text class="s2aS" x="250" y="294">only when granted it</text>
+
+        <text class="s2aH" x="476" y="152">Environment: prod</text>
+        <text class="s2aS" x="484" y="174" style="fill:#2B1710">teams, policy group link, variables</text>
+        <text class="s2aS" x="484" y="188" style="fill:#2B1710">default provider configuration</text>
+        <text class="s2aA" x="565" y="216">inherited</text>
+        <text class="s2aA" x="745" y="216">inherited</text>
+        <text class="s2aL" x="494" y="250">prod-lake</text>
+        <text class="s2aS" x="494" y="268">runs execute here</text>
+        <rect x="500" y="287" width="96" height="18" rx="4" fill="#FFFFFF"/>
+        <text class="s2aS" x="506" y="300">1 state file</text>
+        <text class="s2aL" x="674" y="250">prod-reporting</text>
+        <text class="s2aS" x="674" y="268">runs execute here</text>
+        <rect x="680" y="287" width="96" height="18" rx="4" fill="#FFFFFF"/>
+        <text class="s2aS" x="686" y="300">1 state file</text>
+
+        <text class="s2aN" x="30" y="406">Assigned down means inherited: every workspace in the environment gets it, and end users cannot remove it.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - objects are created at the account, assigned to an environment, and inherited by every workspace in it</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>What each level holds<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Level</th><th>What Scalr's docs say lives there</th><th>Ironbark (constructed)</th></tr>
+          <tr><td>Account scope</td><td>"where the administration team manages all of the environments"; provider configurations and OPA policy groups are created here</td><td>Account ironbark, run by the platform team</td></tr>
+          <tr><td>Environment</td><td>"isolated groupings of workspaces, teams, policies, variables, and more"</td><td>dev and prod</td></tr>
+          <tr><td>Workspace</td><td>"where Terraform and OpenTofu runs are executed, the state is stored"; "Each workspace is linked to a single state file."</td><td>dev-lake, prod-lake, prod-reporting</td></tr>
+        </table>
+        <p>Two consequences follow straight away. A workspace is the unit of state, so two stacks that must never share a state file belong in two workspaces. And an environment is the unit of shared rules, so anything that must be true of every production workspace belongs on the prod environment, not copied onto each workspace.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Assigned down means inherited, and access is explicit<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Policy groups show the pattern most clearly. Scalr's docs: "OPA policy groups must be created at the admin scope. The policy group is then assigned to an environment." Once assigned, "all workspaces in that environment will inherit it, and end users are not able to change or remove it." A workspace owner in prod cannot quietly unlink prod-guardrails from their workspace; the rule lives one level above them.</p>
+        <p>Access runs the other way: nothing is visible by default. "Users and teams can only access environments to which they have been given explicit permissions." A data engineer who works in dev does not see prod at all until someone grants it. That is the first answer to the auditor's question, and step 5 of the build-along finishes it.</p>
+        <p>Scalr's API index also lists endpoints to lock and unlock a single workspace, and an environment locking feature; we read the index entries only, not the endpoint pages, so treat the details as unverified here.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Access policies at three scopes<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's identity model has three parts: roles (system or custom, each a set of permissions), principals (users, teams or service accounts), and access policies that join them. In the docs' words, "Access policies are the combination of a user, team, or service account and a role." An access policy is placed at account, environment or workspace scope, and that placement is what makes it narrow or broad.</p>
+        <table class="clean">
+          <tr><th>Placed at</th><th>Reaches</th><th>An Ironbark use (constructed)</th></tr>
+          <tr><td>Account scope</td><td>Everything in the account</td><td>The platform team, as administrators</td></tr>
+          <tr><td>Environment scope</td><td>Every workspace in that environment</td><td>The data team on dev; two platform leads on prod</td></tr>
+          <tr><td>Workspace scope</td><td>One workspace</td><td>The reporting team on prod-reporting only</td></tr>
+        </table>
+        <p>Permission names you will meet in later sessions include <code>state-versions:read</code>, <code>runs:apply</code>, <code>runs:create</code> and <code>policy-checks:override</code>. Who holds <code>runs:apply</code> in prod is session 6's question.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The inheritance is the guardrail.</strong> Scalr's "Structuring Scalr" page describes what happens when an object is assigned to an environment: "all workspaces in that environment will inherit it, and end users are not able to change or remove it." That one sentence is why a policy group belongs on the environment and not on each workspace: a rule attached per workspace can be forgotten on the next workspace someone creates, and a rule inherited from the environment cannot.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers state storage and variable scopes</span>
+      <h2>Where state lives, and variables</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Two things belong to a workspace but are shaped by the levels above it. Its state file is stored somewhere the account decides. Its variables can be set at five scopes, and the run gets exactly one value per key. Knowing which one is the difference between a dev bucket name in a prod run and a calm Tuesday.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 288" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Top row: five scopes from broadest to narrowest, account, environment, variable sets, workspace, run; each narrower scope overrides the same key from the ones to its left. Bottom row: cost_centre is cc-410 and marked final at the account, shown with a padlock. The workspace sets cc-999 and tries to override it, but is stopped by final. The run gets cc-410 from the account.">
+        <defs>
+          <filter id="s2bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="27" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s2bHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s2bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s2bL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s2bS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s2bA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s2bN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s2bA" x="30" y="34">BROADEST TO NARROWEST · a scope overrides the same key set to its left</text>
+        <text class="s2bA" x="30" y="142">UNLESS THE BROADER VALUE IS FINAL · cost_centre, Constructed Ironbark Freight example</text>
+
+        <g filter="url(#s2bSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="48" width="140" height="58" rx="9" transform="rotate(-0.8 100 77)" fill="#FFFFFF"/>
+          <rect x="200" y="48" width="140" height="58" rx="9" transform="rotate(0.6 270 77)" fill="#FFFFFF"/>
+          <rect x="370" y="48" width="140" height="58" rx="9" transform="rotate(-0.5 440 77)" fill="#FFFFFF"/>
+          <rect x="540" y="48" width="140" height="58" rx="9" transform="rotate(0.7 610 77)" fill="#FFF2EA"/>
+          <rect x="710" y="48" width="140" height="58" rx="9" transform="rotate(-0.6 780 77)" fill="#FFF2EA"/>
+          <path d="M172 77 L196 77" marker-end="url(#s2bAr)"/>
+          <path d="M342 77 L366 77" marker-end="url(#s2bAr)"/>
+          <path d="M512 77 L536 77" marker-end="url(#s2bAr)"/>
+          <path d="M682 77 L706 77" marker-end="url(#s2bAr)"/>
+          <rect x="30" y="156" width="150" height="64" rx="9" transform="rotate(-1 105 188)" fill="#6CCFC4"/>
+          <rect x="148" y="184" width="20" height="16" rx="3" fill="#FFFFFF"/>
+          <path d="M152 184 L152 178 A6 6 0 0 1 164 178 L164 184"/>
+          <path d="M196 166 L196 210" stroke="#6A2402" stroke-width="4"/>
+          <path d="M536 196 L204 196" marker-end="url(#s2bAr)"/>
+          <rect x="540" y="156" width="150" height="64" rx="9" transform="rotate(1 615 188)" fill="#FFFFFF"/>
+          <rect x="710" y="156" width="140" height="64" rx="9" transform="rotate(-0.8 780 188)" fill="#FFF2EA"/>
+        </g>
+
+        <text class="s2bL" x="44" y="72">Account</text>
+        <text class="s2bS" x="44" y="92">the admin team</text>
+        <text class="s2bL" x="214" y="72">Environment</text>
+        <text class="s2bS" x="214" y="92">dev or prod</text>
+        <text class="s2bL" x="384" y="72">Variable sets</text>
+        <text class="s2bS" x="384" y="92">lose to workspace</text>
+        <text class="s2bL" x="554" y="72">Workspace</text>
+        <text class="s2bS" x="554" y="92">one stack</text>
+        <text class="s2bL" x="724" y="72">Run</text>
+        <text class="s2bS" x="724" y="92">not reused later</text>
+
+        <text class="s2bL" x="44" y="178">Account</text>
+        <text class="s2bS" x="44" y="198" style="fill:#2B1710">cc-410 (final)</text>
+        <text class="s2bS" x="236" y="186">the workspace's cc-999 tries to override it</text>
+        <text class="s2bA" x="206" y="214">stopped by final</text>
+        <text class="s2bL" x="554" y="178">Workspace</text>
+        <text class="s2bS" x="554" y="198">cc-999</text>
+        <text class="s2bL" x="724" y="178">The run gets</text>
+        <text class="s2bS" x="724" y="198">cc-410 (account)</text>
+
+        <text class="s2bN" x="30" y="250">A .tfvars file beats a value set in the Scalr UI too, unless the UI variable is marked final.</text>
+        <text class="s2bN" x="30" y="272">The rule is from Scalr's Variables docs, read 2026-12-01; the values are constructed.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the narrowest value wins, until a broader scope marks the key final and stops every override below it</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Where state is stored<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>State itself is taught in <a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/courses/03-state-is-the-source-of-truth.html">Learn Terraform, session 3</a>; here the question is only where Scalr keeps it. By default it is "stored in a Scalr-managed bucket in Google Compute Cloud in the US Central region", and "Scalr will store not only the current state but all previous state files as well". Those previous versions are what make rollback possible: Scalr's docs describe it as a way "to easily rollback to a previous state file in the event of an error or corrupt file."</p>
+        <p>If state must sit in a bucket you own, Scalr calls that a <strong>storage profile</strong>: "you can store state and other blob objects in a GCP, Azure, or AWS bucket." Either way, reading it is a permission, not a default: "The permission <code>state-versions:read</code> must be granted for a user to read state." State files hold resource attributes in plain text, so who holds that permission in prod is a security decision.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Five scopes and the final flag<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's rule in one sentence: "a variable defined at a narrower scope overrides the same key from a broader scope unless the broader variable is marked final." The scopes, broadest first:</p>
+        <table class="clean">
+          <tr><th>Scope</th><th>How it behaves</th></tr>
+          <tr><td>Account</td><td>Broadest; a default for everything</td></tr>
+          <tr><td>Environment</td><td>Overrides the account for its workspaces</td></tr>
+          <tr><td>Variable sets</td><td>"Override account and environment values, but lose to the workspace itself."</td></tr>
+          <tr><td>Workspace</td><td>Overrides everything above it</td></tr>
+          <tr><td>Run</td><td>"Overrides everything else, but is not reused on subsequent runs."</td></tr>
+        </table>
+        <p><code>final</code> flips the direction: "Variables marked as <code>final</code> at any scope cannot be overridden at a narrower scope." One more ordering trips people up: "Values defined in the <code>.tfvars</code> files have a higher priority than ones set in the Scalr UI/backend", so a value committed in a .tfvars file beats the UI unless the UI variable is final. If a key must never vary, mark it final at the scope that owns it.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Terraform or shell, sensitive, and set conflicts<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p><strong>Two kinds.</strong> Scalr distinguishes Terraform variables ("strongly typed parameters defined within your infrastructure code") from shell variables ("untyped values stored within a command-line session"). In the API the field is <code>category</code>, with values <code>terraform</code> or <code>shell</code>. Variables as a Terraform language feature are taught in Learn Terraform; GitLab's own CI/CD variables are in <a href="https://phoebefu6.github.io/learn-gitlab-with-phoebe/courses/b4-variables-artifacts-cache.html">Learn GitLab, session b4</a>.</p>
+        <p><strong>Sensitive is one way.</strong> "By default, sensitive variables are masked in the UI, logs, and all outputs." And the flag cannot be undone: "Once <code>true</code>, it cannot be reverted to <code>false</code>, and the value can no longer be read back through the API." Keep your own copy of the value wherever your secrets are managed before you tick the box.</p>
+        <p><strong>Two variable sets, one key.</strong> "When two variable sets linked to the same workspace define the same key and category, the set that was created first wins." Creation order is easy to forget and invisible on the workspace page, so the safer habit is to keep each key in exactly one set.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>Sensitive has no undo.</strong> Scalr's Variables page is blunt about the sensitive flag: "Once <code>true</code>, it cannot be reverted to <code>false</code>, and the value can no longer be read back through the API." That is the behaviour you want for a secret and a surprise for anything else. A team that marks a bucket prefix sensitive "just to be safe" has made a value nobody can read back, in a platform whose job is to make runs readable.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers provider configurations and the IaC engine</span>
+      <h2>Credentials and the engine, chosen per environment</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A run needs two more things before it can touch AWS: credentials and an engine. Credentials come from a provider configuration, created once at the account and handed down as an environment's default. The engine is a per-workspace choice between Terraform and OpenTofu, with a version line Scalr draws at 1.5.7.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 450" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="At the account scope, two provider configurations: ironbark-aws-dev using OIDC with a role in 111122223333, and ironbark-aws-prod using OIDC with a role in 444455556666. Each is shared and set as the default for one environment, dev or prod, and inherited by that environment's workspaces: dev-lake; prod-lake and prod-reporting. Below, a version strip: Terraform up to 1.5.7, OpenTofu beyond it, chosen per workspace.">
+        <defs>
+          <filter id="s2cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="33" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s2cHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s2cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s2cH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s2cL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s2cS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s2cA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s2cN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <text class="s2cA" x="30" y="30">ACCOUNT SCOPE · created and stored once</text>
+
+        <g filter="url(#s2cSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="40" width="820" height="80" rx="12" transform="rotate(-0.2 440 80)" fill="#FFF2EA"/>
+          <rect x="120" y="54" width="220" height="52" rx="9" transform="rotate(-1 230 80)" fill="#6CCFC4"/>
+          <rect x="540" y="54" width="220" height="52" rx="9" transform="rotate(1 650 80)" fill="#6CCFC4"/>
+          <path d="M230 112 L230 156" marker-end="url(#s2cAr)"/>
+          <path d="M650 112 L650 156" marker-end="url(#s2cAr)"/>
+          <rect x="60" y="162" width="340" height="70" rx="10" transform="rotate(0.4 230 197)" fill="#FFFFFF"/>
+          <rect x="480" y="162" width="340" height="70" rx="10" transform="rotate(-0.4 650 197)" fill="#FFFFFF"/>
+          <path d="M230 238 L230 270" marker-end="url(#s2cAr)"/>
+          <path d="M570 238 L570 270" marker-end="url(#s2cAr)"/>
+          <path d="M735 238 L735 270" marker-end="url(#s2cAr)"/>
+          <rect x="150" y="276" width="160" height="48" rx="8" transform="rotate(-1.5 230 300)" fill="#FFF2EA"/>
+          <rect x="490" y="276" width="160" height="48" rx="8" transform="rotate(1.2 570 300)" fill="#FFF2EA"/>
+          <rect x="660" y="276" width="150" height="48" rx="8" transform="rotate(-1 735 300)" fill="#FFF2EA"/>
+          <rect x="60" y="374" width="360" height="22" rx="5" transform="rotate(-0.3 240 385)" fill="url(#s2cHc)"/>
+          <rect x="420" y="374" width="400" height="22" rx="5" transform="rotate(0.3 620 385)" fill="#FFFFFF"/>
+          <path d="M420 366 L420 404" stroke="#6A2402" stroke-width="3"/>
+        </g>
+
+        <text class="s2cL" x="134" y="76">ironbark-aws-dev</text>
+        <text class="s2cS" x="134" y="94" style="fill:#2B1710">OIDC, role in 111122223333</text>
+        <text class="s2cL" x="554" y="76">ironbark-aws-prod</text>
+        <text class="s2cS" x="554" y="94" style="fill:#2B1710">OIDC, role in 444455556666</text>
+        <text class="s2cA" x="240" y="140">shared, set as default</text>
+        <text class="s2cA" x="660" y="140">shared, set as default</text>
+
+        <text class="s2cH" x="76" y="190">Environment: dev</text>
+        <text class="s2cS" x="76" y="210">default: ironbark-aws-dev</text>
+        <text class="s2cH" x="496" y="190">Environment: prod</text>
+        <text class="s2cS" x="496" y="210">default: ironbark-aws-prod</text>
+        <text class="s2cA" x="240" y="258">inherited</text>
+        <text class="s2cA" x="580" y="258">inherited</text>
+        <text class="s2cA" x="745" y="258">inherited</text>
+
+        <text class="s2cL" x="164" y="297">dev-lake</text>
+        <text class="s2cS" x="164" y="313">no provider block</text>
+        <text class="s2cL" x="504" y="297">prod-lake</text>
+        <text class="s2cS" x="504" y="313">no provider block</text>
+        <text class="s2cL" x="674" y="297">prod-reporting</text>
+        <text class="s2cS" x="674" y="313">no provider block</text>
+
+        <text class="s2cA" x="30" y="356">ENGINE, CHOSEN PER WORKSPACE</text>
+        <rect x="70" y="378" width="72" height="16" rx="4" fill="#FFFFFF"/>
+        <text class="s2cL" x="76" y="390">Terraform</text>
+        <text class="s2cL" x="434" y="390">OpenTofu, for anything beyond 1.5.7</text>
+        <text class="s2cS" x="404" y="418">1.5.7</text>
+
+        <text class="s2cN" x="30" y="440">Scalr resolves the version from required_version in the root module only. Names are constructed.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - credentials are created once at the account, made the default per environment, and reach each workspace without a provider block in its code</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Provider configurations: stored high, defaulted per environment<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's provider configurations are "stored centrally at the Scalr account scope, shared with environments and/or workspaces, and automatically passed into the runs." The useful setting is the default: "If a configuration is set as the default for an environment, all workspaces will inherit that configuration as needed." With no default, "the configuration must be defined at the workspace level."</p>
+        <p>Ironbark (constructed) creates two, ironbark-aws-dev and ironbark-aws-prod, and makes each the default for one environment. A new workspace in prod gets prod credentials without anyone choosing them. Session 4 fills in what is inside each one: OIDC, a role ARN and an audience.</p>
+        <p>Because Scalr injects the provider, the code must not declare an empty one. The docs: "do not add an empty provider configuration in the Terraform code as Scalr will automatically inject it for you."</p>
+        <div class="prompt-box bad"><span class="label">Do not add this to a workspace's code</span># An empty block like this is what Scalr's docs tell you to leave out:
+# Scalr injects the provider configuration into the run for you.
+provider "aws" {}</div>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Terraform or OpenTofu, per workspace<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Each workspace chooses its IaC platform. Scalr's line is exact: "Terraform can be used up until version 1.5.7, anything beyond that should use Opentofu." When the version is resolved automatically, it comes from code, and only one place in it: "resolved from the <code>required_version</code> constraint in the root module only". A <code>required_version</code> inside a child module does not steer the choice.</p>
+        <p>Why the line sits at 1.5.7 is a licensing story, told in <a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/courses/06-plan-on-pr-apply-on-merge.html">Learn Terraform, session 6, Part 3</a>. For Ironbark (constructed), the practical rule is that dev-lake and prod-lake should run the same engine and version, so that a plan that passed in dev means something in prod.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>One environment per AWS account, or per lifecycle stage? An open question<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Scalr's docs describe what an environment holds; the pages read for these sessions do not prescribe what an environment should map to. Two designs are common, and both are defensible.</p>
+        <ul>
+          <li><strong>One environment per AWS account.</strong> The environment's default provider configuration then points at exactly one account, so a workspace cannot land in the wrong one by inheritance, and the environment's access policies match the account's blast radius. The cost: more environments as accounts multiply, and shared rules repeated across them.</li>
+          <li><strong>One environment per lifecycle stage</strong> (dev, staging, prod), with several AWS accounts inside a stage. Rules for "everything production" live in one place. The cost: the default provider configuration covers only one account, so other workspaces need their configuration set at workspace level, and the boundary between accounts is no longer the boundary Scalr enforces.</li>
+        </ul>
+        <p>Ironbark has one AWS account per stage, so the two designs coincide for it today. The question becomes real the day a second production account appears; decide it on purpose then, rather than by whichever workspace was created first.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>A version line, written into the platform.</strong> Scalr's IaC Platform page states it without hedging: "Terraform can be used up until version 1.5.7, anything beyond that should use Opentofu." For a team pinning <code>required_version = "&gt;= 1.6"</code> in its root module, that sentence is not a preference: it decides which engine the workspace must be set to.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Lay out Ironbark's dev and prod</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">The platform team has a Scalr account called ironbark and nothing in it yet (Constructed Ironbark Freight example). You will decide the environments, map them to AWS accounts, place four variables at the right scope and check which value each run gets, then write the layout as illustrative Terraform for Scalr's own provider. The finished layout is below; build towards it.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 326" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ironbark's finished layout. Account ironbark holds provider configurations ironbark-aws-dev and ironbark-aws-prod and policy groups dev-guardrails and prod-guardrails. Environment dev links dev-guardrails and maps to AWS account 111122223333; its workspace dev-lake has auto-apply on. Environment prod links prod-guardrails and maps to AWS account 444455556666; its workspaces prod-lake and prod-reporting have auto-apply off. Each workspace has one state file.">
+        <defs>
+          <filter id="s2dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="45" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="s2dHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#AB3B03" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="s2dAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1710" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .s2dH { font: 800 12px Inter, sans-serif; fill: #2B1710; }
+          .s2dL { font: 600 12px Inter, sans-serif; fill: #2B1710; }
+          .s2dS { font: 400 11px Inter, sans-serif; fill: #6B4A3D; }
+          .s2dA { font: 700 11px Inter, sans-serif; fill: #983403; }
+          .s2dN { font: 400 12px Inter, sans-serif; fill: #6B4A3D; }
+        </style>
+
+        <g filter="url(#s2dSk)" fill="none" stroke="#2B1710" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="36" width="820" height="250" rx="14" transform="rotate(0.2 440 161)" fill="#FFF2EA"/>
+          <rect x="50" y="96" width="300" height="170" rx="11" transform="rotate(-0.4 200 181)" fill="#FFFFFF"/>
+          <rect x="380" y="96" width="450" height="170" rx="11" transform="rotate(0.3 605 181)" fill="#FFFFFF"/>
+          <rect x="70" y="172" width="200" height="78" rx="9" transform="rotate(1.2 170 211)" fill="#FFF2EA"/>
+          <rect x="400" y="172" width="200" height="78" rx="9" transform="rotate(-1.2 500 211)" fill="#6CCFC4"/>
+          <rect x="612" y="172" width="200" height="78" rx="9" transform="rotate(1 712 211)" fill="#FFF2EA"/>
+        </g>
+
+        <text class="s2dH" x="50" y="60">Account: ironbark</text>
+        <text class="s2dS" x="50" y="78">provider configurations ironbark-aws-dev, ironbark-aws-prod · policy groups dev-guardrails, prod-guardrails</text>
+
+        <text class="s2dH" x="66" y="120">Environment: dev</text>
+        <text class="s2dS" x="66" y="138">linked: dev-guardrails</text>
+        <text class="s2dS" x="66" y="154">AWS account 111122223333</text>
+        <text class="s2dL" x="84" y="196">dev-lake</text>
+        <text class="s2dS" x="84" y="214">auto-apply on</text>
+        <text class="s2dS" x="84" y="230">1 state file</text>
+
+        <text class="s2dH" x="396" y="120">Environment: prod</text>
+        <text class="s2dS" x="396" y="138">linked: prod-guardrails</text>
+        <text class="s2dS" x="396" y="154">AWS account 444455556666</text>
+        <text class="s2dL" x="414" y="196">prod-lake</text>
+        <text class="s2dS" x="414" y="214" style="fill:#2B1710">auto-apply off</text>
+        <text class="s2dS" x="414" y="230" style="fill:#2B1710">1 state file</text>
+        <text class="s2dL" x="626" y="196">prod-reporting</text>
+        <text class="s2dS" x="626" y="214">auto-apply off</text>
+        <text class="s2dS" x="626" y="230">1 state file</text>
+
+        <text class="s2dN" x="30" y="310">Constructed Ironbark Freight example: one environment per AWS account; auto-apply off wherever prod state lives.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - two environments, two AWS accounts, three workspaces, and every guardrail attached one level above the workspace</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>List what Ironbark has.</strong> Before deciding any structure, write down the raw material. This is the platform team's inventory, as they wrote it.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · Ironbark's inventory (constructed)</span>AWS accounts      dev 111122223333, prod 444455556666
+GitLab project    ironbark/platform-infra   (Terraform for the data lake and reporting)
+Stacks            the lake (buckets, Glue jobs, the orders database)
+                  reporting (dashboards' data, separate owners, separate change rhythm)
+Teams             platform team (admins), data team (builds in dev), reporting team
+Rules             prod-guardrails for prod, dev-guardrails for dev  (written in session 5)</div>
+      </div>
+      <div class="step">
+        <p><strong>Decide the environments and their AWS accounts.</strong> Two AWS accounts, two lifecycle stages, two environments: dev maps to 111122223333 and prod to 444455556666. Then the workspaces: the lake needs one per environment (dev-lake, prod-lake). Reporting gets its own prod workspace, prod-reporting, because it has different owners and must never share the lake's state file. Say out loud why prod-reporting is not just a folder inside prod-lake: one workspace, one state file, one lock.</p>
+      </div>
+      <div class="step">
+        <p><strong>Place the variables at the right scope.</strong> Four keys, set by three different people. Read the table, guess which value a prod-lake run gets for each key, then check your guesses in the widget below.</p>
+        <div class="prompt-box good"><span class="label">★ Step 3 · where each key is set (constructed)</span>KEY                  ACCOUNT          ENVIRONMENT (prod)       WORKSPACE (prod-lake)
+aws_region           eu-west-1        not set                  us-east-1
+cost_centre          cc-410  FINAL    not set                  cc-999
+log_retention_days   30               90                       not set
+lake_bucket_prefix   not set          ironbark-prod  FINAL     ironbark-test</div>
+      </div>
+    </div>
+
+    <div class="pac-bench" data-mode="vars"></div>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Read what the widget resolved.</strong> aws_region comes out as us-east-1 from the workspace: nothing is final, so the narrowest wins. cost_centre is cc-410 from the account, because final wins over the workspace's cc-999. log_retention_days is 90 from the environment, overriding the account's 30. lake_bucket_prefix is ironbark-prod from the environment, because final beats the workspace's ironbark-test. That last one is the save: someone testing in prod-lake set a test prefix, and final kept it out of the production run.</p>
+      </div>
+      <div class="step">
+        <p><strong>Write the layout as Scalr's Terraform provider resources.</strong> Scalr's provider configuration docs name two attributes for this: <code>default_provider_configurations</code> on <code>scalr_environment</code>, and a <code>provider_configuration</code> block with an <code>id</code> on <code>scalr_workspace</code>. Only those are shown; every other argument a real configuration needs is left out on purpose.</p>
+        <div class="prompt-box good"><span class="label">★ Step 4 · Ironbark's layout as Scalr provider resources (illustrative)</span># Illustrative: only the attributes named in Scalr's provider configuration docs.
+# Required arguments such as names are omitted. Ids are constructed.
+
+resource "scalr_environment" "dev" {
+  default_provider_configurations = ["pcfg-ironbark-aws-dev"]
+}
+
+resource "scalr_environment" "prod" {
+  default_provider_configurations = ["pcfg-ironbark-aws-prod"]
+}
+
+# Only needed when a workspace must differ from its environment's default:
+resource "scalr_workspace" "prod_reporting" {
+  provider_configuration {
+    id = "pcfg-ironbark-aws-prod"
+  }
+}</div>
+      </div>
+      <div class="step">
+        <p><strong>Check: who can see prod state?</strong> Walk the layout. Reading state needs <code>state-versions:read</code>. Environments need explicit access. So the answer is: whoever holds an access policy carrying that permission at the account scope, on the prod environment, or on a prod workspace. Write the list for Ironbark.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · who can read prod state (constructed)</span>SCOPE                     WHO                  STATE-VERSIONS:READ   WHY
+account                   platform team        yes                   admins of the whole account
+environment prod          two platform leads   yes                   they approve prod applies
+workspace prod-reporting  reporting team       that workspace only   their own stack, nothing else
+environment dev           data team            no access to prod     never granted prod at all</div>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>Put each rule one level above the people it constrains.</strong> A guardrail set on the workspace can be changed by the workspace's owners; set on the environment, it is inherited and "end users are not able to change or remove it." The same thinking decides variables: if prod-lake's owners must not change a value, mark it final on the prod environment, not on the workspace they control.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 3</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Draw your own three levels.</strong> For the stack you named in session 1, sketch the account, the environments and the workspaces you would create. Write one state file under each workspace and check none is shared.</li>
+      <li><strong>Find a key that must never vary.</strong> A cost centre, a region, a tag. Decide the scope that owns it and whether it should be final there.</li>
+      <li><strong>Map credentials to environments.</strong> For each environment, name the one AWS account its default provider configuration should reach. If an environment needs two, write down why.</li>
+      <li><strong>Answer the auditor.</strong> List who could read your production state today, and by which grant. If the list includes "anyone with the bucket", that is the finding.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 2 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · cost_centre is cc-410 at the account and marked final. The prod-lake workspace sets cc-999. What does a prod-lake run get?</p>
+      <button class="qopt" type="button">A · cc-999, because the workspace is the narrower scope</button>
+      <button class="qopt" type="button">B · Both values, and the run errors on the conflict</button>
+      <button class="qopt" type="button">C · cc-410, because a final value cannot be overridden at a narrower scope</button>
+      <button class="qopt" type="button">D · Whichever value was created first</button>
+      <p class="qwhy">Narrower normally wins, but "Variables marked as final at any scope cannot be overridden at a narrower scope." First-created-wins is the rule for two variable sets, not for scopes.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">2 · By default, where does a Scalr workspace's state live?</p>
+      <button class="qopt" type="button">A · In one state file per workspace, in a Scalr-managed bucket, with previous versions kept</button>
+      <button class="qopt" type="button">B · In one state file shared by every workspace in the environment</button>
+      <button class="qopt" type="button">C · On the GitLab runner that started the run</button>
+      <button class="qopt" type="button">D · In an AWS bucket in the workspace's AWS account, which you must create first</button>
+      <p class="qwhy">"Each workspace is linked to a single state file." The default store is a Scalr-managed bucket that keeps previous state files; your own AWS, Azure or GCP bucket is an option called a storage profile.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">3 · A colleague adds <code>provider "aws" {}</code> to prod-lake's code "so Terraform knows it is AWS". What do Scalr's docs say?</p>
+      <button class="qopt" type="button">A · It is required, or the provider configuration is ignored</button>
+      <button class="qopt" type="button">B · It is harmless and recommended for readability</button>
+      <button class="qopt" type="button">C · It is only needed when the workspace uses OpenTofu</button>
+      <button class="qopt" type="button">D · Do not add it: Scalr automatically injects the provider configuration</button>
+      <p class="qwhy">Scalr's docs: "do not add an empty provider configuration in the Terraform code as Scalr will automatically inject it for you."</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Structuring Scalr</span><span class="note">Account scope, environments with explicit access, workspaces with one state file, policy groups created at admin scope and inherited; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: State Management</span><span class="note">Scalr-managed bucket by default, previous versions kept, rollback, storage profiles, state-versions:read; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Variables</span><span class="note">Terraform and shell variables, five scopes, final, .tfvars priority, sensitive, variable-set conflicts; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Provider Configurations</span><span class="note">Stored at account scope, default per environment, no empty provider block, the two Terraform attributes used in step 4; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: IaC Platform</span><span class="note">Terraform up to 1.5.7, OpenTofu beyond, version from required_version in the root module only; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Scalr docs: Identity and Access Management</span><span class="note">Roles, principals and access policies at account, environment or workspace scope; read at source 2026-12-01</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">One environment per AWS account or per stage</span><span class="note">Taught as an open design choice; the Scalr pages read do not prescribe either</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its layout, variables, teams and grants are invented for teaching</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 2 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Three levels</b><span>Account scope (admins create shared objects), environments (teams, policies, variables), workspaces (runs and state).</span></div>
+      <div class="cheat-item"><b>Assigned down</b><span>Objects assigned to an environment are inherited by every workspace in it; end users cannot remove them.</span></div>
+      <div class="cheat-item"><b>State</b><span>One state file per workspace, in a Scalr-managed bucket by default; previous versions kept; reading needs state-versions:read.</span></div>
+      <div class="cheat-item"><b>Variable scopes</b><span>Account, environment, variable sets, workspace, run. Narrower wins, unless the broader value is final.</span></div>
+      <div class="cheat-item"><b>Provider configurations</b><span>Created at account scope, set as an environment's default, injected into runs. No empty provider block in code.</span></div>
+      <div class="cheat-item"><b>Engine</b><span>Terraform up to 1.5.7, OpenTofu beyond; version from required_version in the root module only.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>The layout exists, but nothing starts a run yet. Session 3 connects GitLab to the account, points ironbark/platform-infra at the right workspaces with working directories and trigger patterns, and weighs runs started by the repository against runs started from a GitLab CI job.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 2 of 6 · learn-gitlab-scalr-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="01-the-deploy-path-end-to-end.html">← Prev: The deploy path, end to end</a> &nbsp;·&nbsp; <a href="03-wiring-gitlab-to-scalr.html">Next: Wiring GitLab to Scalr →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/pac-sample.js?v=1"></script>
+<script src="../assets/pac-live.js?v=2"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>
