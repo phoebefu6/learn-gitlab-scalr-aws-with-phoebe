@@ -76,7 +76,7 @@ never a target.
   gates vs advisory in fast-moving teams).
 - Scalr is a real vendor: describe documented features only; no endorsement words ("best", "leading",
   "powerful", "seamless").
-- Never "draw" or "draws". Default to English words.
+- Describe chance in plain words. Default to English words.
 - Running case: every Ironbark mention is "Constructed Ironbark Freight example" or "(constructed)".
   AWS account ids only 111122223333 (dev) and 444455556666 (prod). Scalr account `ironbark`, environments
   `dev`, `prod`; workspaces `dev-lake`, `prod-lake`, `prod-reporting`; GitLab projects
@@ -160,5 +160,5 @@ Session titles (exact; h1 = title with one accent span):
 
 ## Before you return
 
-grep your file for `—`, `–`, `✗`, `✘`, `✕`, `×`, `this course`, `draw`, `log in`, `sign in`;
+grep your file for `—`, `–`, `✗`, `✘`, `✕`, `×`, `this course`, `log in`, `sign in`;
 count `<details` vs `</details>`, `<section` vs `</section>`, `<svg` vs `</svg>`: each pair equal.
